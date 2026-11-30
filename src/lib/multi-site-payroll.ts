@@ -30,6 +30,32 @@ export function lastActiveSite(entries: SiteEntry[]): string | null {
   return active.at(-1)?.site.trim() ?? null;
 }
 
+/** Monthly-hours payroll: dated deployments, then a single known batch site, fill attendance gaps. */
+export function advanceRecoverySite(
+  month: string,
+  entries: SiteEntry[],
+  deployments: Array<{ site: string; effective_from: string; effective_to: string | null }>,
+  batchSites: string[],
+): string | null {
+  const attendanceSite = lastActiveSite(entries.filter((entry) => entry.work_date.startsWith(`${month}-`) && entry.site.trim()));
+  if (attendanceSite) return attendanceSite;
+  const [year = 0, monthNumber = 0] = month.split("-").map(Number);
+  const start = `${month}-01`;
+  const end = `${month}-${String(new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()).padStart(2, "0")}`;
+  const overlapping = deployments.filter((deployment) => deployment.site.trim() && deployment.effective_from &&
+    deployment.effective_from <= end && (!deployment.effective_to || deployment.effective_to >= start))
+    .sort((a, b) => b.effective_from.localeCompare(a.effective_from));
+  const latest = overlapping[0];
+  if (latest) {
+    const latestSites = new Map(overlapping.filter((deployment) => deployment.effective_from === latest.effective_from)
+      .map((deployment) => [norm(deployment.site), deployment.site.trim()]));
+    return latestSites.size === 1 ? latest.site.trim() : null;
+  }
+  const sites = new Map(batchSites.filter((site) => !["", "multiple sites", "all sites"].includes(norm(site)))
+    .map((site) => [norm(site), site.trim()]));
+  return sites.size === 1 ? [...sites.values()][0] ?? null : null;
+}
+
 /** Prior monthly food is the sum of that month's site lines, not its first line. */
 export function priorMonthlyFood(batches: PayrollBatch[], employeeId: number, month: string, fallback: number): number {
   const prior = batches.filter((batch) => batch.month < month && batch.lines.some((line) => Number(line.employee_id) === employeeId));

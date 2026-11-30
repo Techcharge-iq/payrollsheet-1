@@ -1,5 +1,5 @@
 import { advanceCarryForward, toNum, type AdvanceTx, type PayrollBatch, type PayrollLine } from "./payroll";
-import { lastActiveSite, sameSite, type SiteEntry } from "./multi-site-payroll";
+import { advanceRecoverySite, sameSite, type SiteEntry } from "./multi-site-payroll";
 import type { FoodDeployment } from "./food-calendar";
 import { assertPayrollLineEditable } from "./payroll-editability";
 
@@ -21,7 +21,7 @@ export function assertPayrollDeductionLimits(
   advances: AdvanceTx[],
   entries: Array<SiteEntry & { employee_id: number }>,
   _foodDefaults: ReadonlyMap<number, number>,
-  _deployments: FoodDeployment[] = [],
+  deployments: FoodDeployment[] = [],
 ): void {
   const replacedIds = new Set(rows.flatMap((row) => row.id ? [row.id] : []));
   const reserved = batches.map((batch) => ({ ...batch, lines: batch.lines.filter((line) => !line.id || !replacedIds.has(line.id)) }));
@@ -35,8 +35,16 @@ export function assertPayrollDeductionLimits(
     const allSites = ["", "multiple sites", "all sites"].includes(batch.site.trim().toLowerCase());
     const otherLines = reserved.filter((item) => item.month === batch.month).flatMap((item) => item.lines).filter((line) => Number(line.employee_id) === row.employee_id);
     // Food is suggested at 1 OMR/day during generation, but the entered amount is always accepted (user may deduct more).
-    const latestSite = lastActiveSite(monthEntries);
-    if (row.prev_advance > 0 && !allSites && (!latestSite || !sameSite(latestSite, batch.site))) {
+    const employeeBatchSites = batches.filter((item) => item.month === batch.month &&
+      (item.lines.some((line) => Number(line.employee_id) === row.employee_id) ||
+        rows.some((candidate) => candidate.employee_id === row.employee_id && candidate.batch_id === item.id)))
+      .map((item) => item.site);
+    const latestSite = advanceRecoverySite(batch.month, monthEntries,
+      deployments.filter((deployment) => deployment.employee_id === row.employee_id), employeeBatchSites);
+    if (row.prev_advance > 0 && !allSites && !latestSite) {
+      throw new Error(`Employee ${row.employee_id}: cannot determine the final site for advance recovery. Add a dated site assignment for ${batch.month} before deducting advances across multiple sites.`);
+    }
+    if (row.prev_advance > 0 && !allSites && !sameSite(latestSite, batch.site)) {
       throw new Error(`Employee ${row.employee_id}: recover personal advances only in the last active site's payroll batch.`);
     }
     const opening = advanceCarryForward(row.employee_id, batch.month, batches, advances);

@@ -1,5 +1,6 @@
 import {
   attendanceBelongsToBatch,
+  advanceRecoverySite,
   lastActiveSite,
   siteAdvanceDeduction,
   sameSite,
@@ -916,7 +917,9 @@ export function PayrollTab({
         ),
       );
       const isLastSite =
-        !generationSite || sameSite(lastActiveSite(employeeMonthEntries), generationSite);
+        !generationSite || sameSite(advanceRecoverySite(month, employeeMonthEntries,
+          foodDeployments.filter((entry) => entry.employee_id === employeeId),
+          [generationSite, ...monthBatches.filter((batch) => batch.lines.some((line) => Number(line.employee_id) === employeeId)).map((batch) => batch.site)]), generationSite);
       const pendingAdvance = availableAdvance(employeeId);
       const grossEstimate = calculatePayroll({
         regularHours,
@@ -1273,7 +1276,9 @@ export function PayrollTab({
           const prevAdvance = oldLine
             ? toNum(oldLine.prev_advance)
             : sameSite(
-                  lastActiveSite(snapshot.filter((entry) => entry.employee_id === employeeId)),
+                  advanceRecoverySite(batch.month, snapshot.filter((entry) => entry.employee_id === employeeId),
+                    foodDeployments.filter((entry) => entry.employee_id === employeeId),
+                    [batch.site, ...monthBatches.filter((item) => item.lines.some((line) => Number(line.employee_id) === employeeId)).map((item) => item.site)]),
                   batch.site,
                 )
               ? Math.min(
