@@ -401,10 +401,8 @@ export function TimesheetsTab({
     }> = (foremenQuery.data ?? []).map((user) => ({
       value: user.user_id,
       userId: user.user_id,
-      name: user.full_name?.trim() || user.email || "Unnamed foreman",
-      label: user.email
-        ? `${user.full_name?.trim() || user.email} · ${user.email}`
-        : user.full_name || "Unnamed foreman",
+      name: user.full_name?.trim() || user.email?.split("@")[0] || "Unnamed foreman",
+      label: user.full_name?.trim() || user.email?.split("@")[0] || "Unnamed foreman",
     }));
     const knownNames = new Set(options.map((option) => option.name.toLowerCase()));
     const historicalNames = [

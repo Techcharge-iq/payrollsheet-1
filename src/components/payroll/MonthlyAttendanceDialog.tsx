@@ -6,6 +6,7 @@ import {
   CalendarDays,
   CheckSquare,
   Clock,
+  ImageUp,
   LoaderCircle,
   Save,
   Search,
@@ -30,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { btnGold, btnOutline, btnPrimary, card, input, select } from "./ui";
 import { TimeControl } from "./TimeControl";
+import { parseTimesheetOcr } from "@/lib/timesheet-ocr";
 
 type AttendanceStatus = TimesheetRecord["status"];
 type AttendanceEntry = Omit<
@@ -332,15 +334,6 @@ const MonthDayRow = memo(function MonthDayRow({
         />
       </td>
 
-      <td className="px-2 py-1.5">
-        <input
-          value={row.remarks}
-          onChange={(event) => updateDay(day, { remarks: event.target.value })}
-          aria-label={`Day ${day} remarks`}
-          placeholder="Notes"
-          className={`${input} attendance-notes-input w-24 px-1.5 py-1`}
-        />
-      </td>
     </tr>
   );
 });
@@ -523,10 +516,8 @@ export function MonthlyAttendanceDialog({
     ).map((user) => ({
       value: user.user_id,
       userId: user.user_id,
-      name: user.full_name?.trim() || user.email || "Unnamed foreman",
-      label: user.email
-        ? `${user.full_name?.trim() || user.email} · ${user.email}`
-        : user.full_name || "Unnamed foreman",
+      name: user.full_name?.trim() || user.email?.split("@")[0] || "Unnamed foreman",
+      label: user.full_name?.trim() || user.email?.split("@")[0] || "Unnamed foreman",
     }));
     const knownNames = new Set(options.map((option) => option.name.toLowerCase()));
     for (const name of [
@@ -669,6 +660,67 @@ export function MonthlyAttendanceDialog({
       });
     };
   }, [resolvedDefaultForeman, resolvedDefaultProject, siteFor, timeMode]);
+
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const ocrInputRef = useRef<HTMLInputElement>(null);
+  const scanTimesheet = useCallback(
+    async (file: File) => {
+      setOcrBusy(true);
+      try {
+        const { createWorker } = await import("tesseract.js");
+        const worker = await createWorker("eng");
+        const bitmap = await createImageBitmap(file);
+        const texts: string[] = [];
+        // Read the left (days 1–16) and right (days 17–31) halves separately.
+        for (const half of [0, 1]) {
+          const canvas = document.createElement("canvas");
+          const w = Math.floor(bitmap.width / 2);
+          canvas.width = w;
+          canvas.height = bitmap.height;
+          canvas.getContext("2d")?.drawImage(bitmap, half * w, 0, w, bitmap.height, 0, 0, w, bitmap.height);
+          const { data } = await worker.recognize(canvas);
+          texts.push(data.text);
+        }
+        await worker.terminate();
+        const parsed = parseTimesheetOcr(texts.join("\n"), totalMonthDays);
+        const found = Object.keys(parsed).length;
+        if (!found) {
+          notify("Could not read any day hours from this image. Try a clearer, straight photo.", "warn");
+          return;
+        }
+        for (const [day, value] of Object.entries(parsed)) {
+          const d = Number(day);
+          if (value.status === "PRESENT") {
+            updateDay(d, { status: "PRESENT" });
+            updateDay(d, { totalHours: String(value.hours) });
+          } else {
+            updateDay(d, { status: value.status });
+          }
+        }
+        notify(`Filled ${found} day(s) from the image. Please check before saving.`);
+      } catch (error) {
+        notify(`Could not read the image: ${error instanceof Error ? error.message : "unknown error"}`, "warn");
+      } finally {
+        setOcrBusy(false);
+        if (ocrInputRef.current) ocrInputRef.current.value = "";
+      }
+    },
+    [notify, totalMonthDays, updateDay],
+  );
+
+  const monthSummary = useMemo(() => {
+    let workDays = 0;
+    let absentDays = 0;
+    let hours = 0;
+    for (const row of Object.values(days)) {
+      if (row.status === "ABSENT") absentDays += 1;
+      else if (row.status && worked(row.status)) {
+        workDays += 1;
+        hours += Number(row.totalHours) || 0;
+      }
+    }
+    return { workDays, absentDays, hours };
+  }, [days]);
 
   const applyDefaultsToAllDays = () => {
     if (!resolvedDefaultProject && !resolvedDefaultForeman) {
@@ -1275,6 +1327,26 @@ export function MonthlyAttendanceDialog({
                   >
                     Set Site & Foreman to All
                   </button>
+                  <input
+                    ref={ocrInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    aria-label="Timesheet image file"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) void scanTimesheet(file);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={ocrBusy}
+                    onClick={() => ocrInputRef.current?.click()}
+                    className={`${btnOutline} h-7 rounded px-2 py-0.5 text-[11px]`}
+                  >
+                    {ocrBusy ? <LoaderCircle size={12} className="animate-spin" /> : <ImageUp size={12} />}{" "}
+                    {ocrBusy ? "Reading image…" : "Upload Timesheet Image"}
+                  </button>
                   <button
                     type="button"
                     onClick={() => setDays({})}
@@ -1320,7 +1392,6 @@ export function MonthlyAttendanceDialog({
                           <th className="px-2 py-2 text-right">
                             {isManualHoursMode ? "Hours" : "Tot"}
                           </th>
-                          <th className="px-2 py-2">Notes</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1360,7 +1431,6 @@ export function MonthlyAttendanceDialog({
                           <th className="px-2 py-2 text-right">
                             {isManualHoursMode ? "Hours" : "Tot"}
                           </th>
-                          <th className="px-2 py-2">Notes</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1621,6 +1691,19 @@ export function MonthlyAttendanceDialog({
           >
             Cancel
           </button>
+          {entryMode === "single" && singleEmployeeId && (
+            <div className="mr-auto flex flex-wrap items-center gap-2 text-xs sm:order-first" data-testid="month-summary">
+              <span className="rounded-md bg-emerald-50 px-2 py-1 font-semibold text-emerald-700">
+                Working days: <b>{monthSummary.workDays}</b>
+              </span>
+              <span className="rounded-md bg-red-50 px-2 py-1 font-semibold text-red-700">
+                Absent days: <b>{monthSummary.absentDays}</b>
+              </span>
+              <span className="rounded-md bg-navy-soft px-2 py-1 font-semibold text-navy">
+                Total hours: <b>{monthSummary.hours.toFixed(1)}</b>
+              </span>
+            </div>
+          )}
           {entryMode === "single" ? (
             <button
               type="button"
