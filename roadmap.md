@@ -1,4 +1,8 @@
 # Fix roadmap
+- [x] Use cumulative advances through today in payroll entry, safeguards and salary slips; exclude future issuance and reserve other batches' recoveries. Unit checks passed; no real-account payroll save was performed.
+- [x] Prepare atomic attendance-to-deployment site linking and persistent attendance/payroll ordering; isolated PostgreSQL checks passed for new assignments, transfers, backdated entries, and manual-order preservation on monthly upsert.
+- [ ] Apply fix-attendance-site-order.sql and verify site linking/order in the real account (blocked: no connection can execute schema changes in the external payroll database).
+- [x] Add daily drag/arrow reordering and polish the existing light popup; 162 unit tests and desktop/mobile isolated selection/reorder/save/reopen checks passed. Time controls fit their columns. Latest build OK; the JavaScript browser runner lacks its matching browser, so equivalent Python Playwright checks were used.
 - [x] Support advance recovery for monthly-hours-only payroll using dated deployments and unambiguous employee-month batch sites; 152 unit tests passed, including employees 389–397, transfers, missing deployments, balance caps and paid protection; build OK. No live payroll changed.
 - [ ] Verify monthly-hours advance saving in the real payroll account (blocked: no matching signed-in account available through sandbox authentication; payroll uses the external database).
 - [x] Add Approved-batch payment top-ups/corrections with audit history, fully-paid protection, and cross-site outstanding/missing-payroll warnings; verify tests and identify external schema deployment blocker. App and SQL prepared; external SQL not applied.

@@ -1,8 +1,13 @@
+import { Button } from "@/components/ui/button";
+import { moveAttendanceEmployee, compareAttendanceOrder } from "@/lib/attendance-order";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  ArrowUp,
+  ArrowDown,
+  GripVertical,
   CalendarDays,
   Check,
   ChevronDown,
@@ -127,7 +132,7 @@ function attendanceFromRecord(entry: TimesheetRecord): AttendanceDraft {
 
 function batchGroups(entries: TimesheetRecord[]): AttendanceBatch[] {
   const groups = new Map<string, AttendanceBatch>();
-  for (const entry of entries) {
+  for (const entry of [...entries].sort(compareAttendanceOrder)) {
     const key = batchKey(entry.site, entry.foreman);
     const group = groups.get(key) ?? {
       key,
@@ -428,6 +433,23 @@ export function TimesheetsTab({
     "active",
   );
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const draggedEmployee = useRef<number | null>(null);
+  const moveEmployee = (id: number, target: number) => {
+    setSelectedIds((ids) => moveAttendanceEmployee(ids, id, target));
+    setDirty(true);
+  };
+  const rowOrderControls = (employee: Employee) => {
+    const index = selectedIds.indexOf(employee.id);
+    const previous = selectedIds[index - 1];
+    const next = selectedIds[index + 1];
+    return <div className="flex items-center gap-0.5">
+      <Button variant="ghost" size="icon" className="h-11 w-11 md:h-8 md:w-6 cursor-grab text-muted-foreground active:cursor-grabbing" disabled={saving} draggable aria-label={`Drag ${employee.name}`} title="Drag to reorder"
+        onDragStart={(event) => { draggedEmployee.current = employee.id; event.dataTransfer.setData("text/plain", String(employee.id)); event.dataTransfer.effectAllowed = "move"; }}
+        onDragEnd={() => { draggedEmployee.current = null; }}><GripVertical /></Button>
+      <Button variant="ghost" size="icon" className="h-11 w-11 md:h-8 md:w-6" aria-label={`Move ${employee.name} up`} title="Move up" disabled={previous === undefined || saving} onClick={() => { if (previous !== undefined) moveEmployee(employee.id, previous); }}><ArrowUp /></Button>
+      <Button variant="ghost" size="icon" className="h-11 w-11 md:h-8 md:w-6" aria-label={`Move ${employee.name} down`} title="Move down" disabled={next === undefined || saving} onClick={() => { if (next !== undefined) moveEmployee(employee.id, next); }}><ArrowDown /></Button>
+    </div>;
+  };
   const [attendance, setAttendance] = useState<Record<number, AttendanceDraft>>({});
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -597,7 +619,7 @@ export function TimesheetsTab({
         return false;
       }
       const assigned = timesheets.find((entry) => entry.employee_id === employee.id);
-      if (role === "foreman" && !projectAssignmentIds.has(employee.id)) return false;
+
       return (
         !assigned ||
         (editingKey !== null && batchKey(assigned.site, assigned.foreman) === editingKey)
@@ -1101,17 +1123,6 @@ export function TimesheetsTab({
   const selectProject = (project: Project) => {
     if (dirty && !confirmDiscard()) return;
 
-    if (assignmentsQuery.isLoading) {
-      notify("Project worker assignments are still loading.", "warn");
-      return;
-    }
-    if (assignmentsQuery.error) {
-      notify(
-        `Could not load project worker assignments: ${assignmentsQuery.error.message}`,
-        "warn",
-      );
-      return;
-    }
 
     const assignedForeman = foremanOptions.find(
       (option) => option.userId === project.foreman_user_id,
@@ -1134,7 +1145,7 @@ export function TimesheetsTab({
       )
       .map((assignment) => assignment.employee_id);
 
-    const candidateIds = new Set([...assignedEmployeeIds, ...entryIds]);
+    const candidateIds = new Set([...entryIds, ...assignedEmployeeIds]);
     const employeeIds = [...candidateIds].filter((id) => {
       if (!employeeById.has(id)) return false;
       const existing = timesheets.find((entry) => entry.employee_id === id);
@@ -1242,7 +1253,7 @@ export function TimesheetsTab({
       return;
     }
 
-    const payload = selectedEmployees.map((employee) => {
+    const payload = selectedEmployees.map((employee, sortOrder) => {
       const row = attendance[employee.id] ?? defaultAttendance();
       const doesWork = worked(row.status);
       const breakHours = visibleColumns.breakHours ? Number(row.breakHours) || 0 : 0;
@@ -1266,6 +1277,7 @@ export function TimesheetsTab({
       }
       return {
         employee_id: employee.id,
+        sort_order: sortOrder,
         site: cleanSite,
         foreman: cleanForeman,
         project_id: projectId,
@@ -1463,8 +1475,8 @@ export function TimesheetsTab({
                     Daily · {workDate}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-600">
+                <div className="flex w-full items-center gap-2 sm:w-auto">
+                  <label className="flex h-11 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-card px-2 text-[11px] font-semibold text-muted-foreground sm:h-8 sm:flex-none">
                     <CalendarDays size={14} className="shrink-0 text-slate-400" />
                     <input
                       type="date"
@@ -1486,14 +1498,14 @@ export function TimesheetsTab({
                         setWorkDate(nextDate);
                         setCopyPickerOpen(false);
                       }}
-                      className="w-33 bg-transparent text-xs font-semibold text-navy focus:outline-none"
+                      className="w-full min-w-0 bg-transparent text-xs font-semibold text-navy focus:outline-none sm:w-33"
                     />
                   </label>
-                  <button
+                  <Button
                     type="button"
                     disabled={saving || !selectedCount || Boolean(duplicateAssignments.length)}
                     onClick={() => void saveBatch()}
-                    className={`${btnGold} h-8 rounded-md px-3 text-xs`}
+                    className="h-11 shrink-0 rounded-md px-3 text-xs font-bold shadow-sm sm:h-9 sm:px-4"
                   >
                     {saving ? (
                       <LoaderCircle size={14} className="animate-spin" />
@@ -1501,18 +1513,20 @@ export function TimesheetsTab({
                       <Save size={14} />
                     )}
                     {saving ? "Saving…" : "Save Changes"}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant="outline"
+                    aria-label="Close"
                     type="button"
                     onClick={() => {
                       if (dirty && !window.confirm("Discard unsaved attendance changes?")) return;
                       setDirty(false);
                       setSheetOpen(false);
                     }}
-                    className={`${btnOutline} h-8 rounded-md px-2.5 text-xs`}
+                    className="h-11 w-11 shrink-0 rounded-md p-0 text-xs sm:h-8 sm:w-auto sm:px-2.5"
                   >
-                    <X size={16} /> Close
-                  </button>
+                    <X size={16} /><span className="hidden sm:inline">Close</span>
+                  </Button>
                 </div>
                 {role !== "foreman" && (
                   <div className="flex w-full flex-wrap items-center gap-1.5 border-t border-border/70 pt-2">
@@ -1575,7 +1589,7 @@ export function TimesheetsTab({
                   notify={notify}
                 />
               )}
-              <div className={`${card} attendance-batch-toolbar attendance-scroll-reveal`}>
+              <div className="attendance-batch-toolbar attendance-scroll-reveal rounded-lg border border-border bg-muted/40 p-3">
                 {role !== "foreman" && (
                   <>
                     <button
@@ -1687,28 +1701,6 @@ export function TimesheetsTab({
                 </div>
               ) : (
                 <>
-                  {!assignmentsQuery.isLoading &&
-                    !assignmentsQuery.error &&
-                    projectAssignmentIds.size === 0 && (
-                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gold/40 bg-gold/10 p-3">
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-bold text-navy">
-                            No employees assigned for {workDate}
-                          </p>
-                          <p className="mt-1 text-xs leading-5 text-slate-600">
-                            Ask a manager or administrator to assign workers to this project. You
-                            can still review any attendance already saved for this date.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={onOpenWorkforce}
-                          className={`${btnOutline} shrink-0 rounded-md px-2.5 py-1 text-xs`}
-                        >
-                          Open Workforce &amp; Leave
-                        </button>
-                      </div>
-                    )}
                   <div className="space-y-2 attendance-scroll-reveal">
                     {editingKey && (
                       <p className="px-1 text-xs font-semibold text-navy">
@@ -1931,7 +1923,7 @@ export function TimesheetsTab({
                       </p>
                     )}
 
-                    <div className="attendance-scroll-reveal rounded-lg border border-border bg-white px-3 py-2 shadow-sm">
+                    <div className="attendance-scroll-reveal rounded-lg border border-border bg-background px-3 py-3 shadow-sm">
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <h3 className="text-xs font-bold text-navy">Bulk shift</h3>
@@ -2051,22 +2043,23 @@ export function TimesheetsTab({
                           <table
                             className="w-full table-fixed border-collapse text-xs"
                             style={{
-                              minWidth: `${880 + Number(visibleColumns.inTime) * 144 + Number(visibleColumns.outTime) * 144 + Number(visibleColumns.breakHours) * 72}px`,
+                              minWidth: `${880 + Number(visibleColumns.inTime) * 176 + Number(visibleColumns.outTime) * 176 + Number(visibleColumns.breakHours) * 72}px`,
                             }}
                           >
                             <thead className="bg-slate-100">
                               <tr className="h-8 border-b border-border text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                <th className="w-24 px-2 text-left">Order</th>
                                 <th className="w-9 px-2 text-center" aria-label="Selected" />
-                                <th className="w-22 px-2 text-left">Status</th>
-                                <th className="sticky left-41 z-20 w-36 bg-slate-100 px-2 text-left">
+                                <th className="w-28 px-2 text-left">Status</th>
+                                <th className="w-36 bg-muted px-2 text-left">
                                   Employee
                                 </th>
                                 <th className="w-36 px-2 text-left">Role / Phone</th>
                                 {visibleColumns.inTime && (
-                                  <th className="w-28 px-2 text-left">In</th>
+                                  <th className="w-44 px-2 text-left">In</th>
                                 )}
                                 {visibleColumns.outTime && (
-                                  <th className="w-28 px-2 text-left">Out</th>
+                                  <th className="w-44 px-2 text-left">Out</th>
                                 )}
                                 {visibleColumns.breakHours && (
                                   <th className="w-16 px-2 text-left">Break</th>
@@ -2076,12 +2069,12 @@ export function TimesheetsTab({
                                 <th className="w-12 px-2 text-center">Actions</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-100">
+                            <tbody className="divide-y divide-border">
                               {selectedEmployees.length === 0 ? (
                                 <tr>
                                   <td
                                     colSpan={
-                                      7 +
+                                      8 +
                                       Number(visibleColumns.inTime) +
                                       Number(visibleColumns.outTime) +
                                       Number(visibleColumns.breakHours)
@@ -2124,8 +2117,11 @@ export function TimesheetsTab({
                                   return (
                                     <tr
                                       key={employee.id}
-                                      className="h-10 whitespace-nowrap hover:bg-slate-50/70"
+                                      onDragOver={(event) => { if (draggedEmployee.current !== null) event.preventDefault(); }}
+                                      onDrop={(event) => { event.preventDefault(); if (draggedEmployee.current !== null) moveEmployee(draggedEmployee.current, employee.id); draggedEmployee.current = null; }}
+                                      className="h-12 whitespace-nowrap border-b border-border hover:bg-muted/40"
                                     >
+                                      <td className="px-2">{rowOrderControls(employee)}</td>
                                       <td className="px-2 text-center">
                                         <input
                                           type="checkbox"
@@ -2145,7 +2141,7 @@ export function TimesheetsTab({
                                             })
                                           }
                                           aria-label={`${employee.name} status`}
-                                          className={`${select} h-7 rounded border px-1.5 py-0 text-[11px] ${statusStyle}`}
+                                          className={`${select} h-9 rounded border px-1.5 py-0 text-xs ${statusStyle}`}
                                         >
                                           {ATTENDANCE_STATUSES.map((status) => (
                                             <option key={status.value} value={status.value}>
@@ -2155,7 +2151,7 @@ export function TimesheetsTab({
                                         </select>
                                       </td>
                                       <td
-                                        className="sticky left-41 z-10 max-w-36 truncate bg-card px-2 font-semibold text-navy"
+                                        className=" z-10 max-w-36 truncate bg-card px-2 font-semibold text-navy"
                                         title={employee.name}
                                       >
                                         {employee.name}
@@ -2289,8 +2285,9 @@ export function TimesheetsTab({
                                     batchKey(entry.site, entry.foreman) === editingKey,
                                 );
                               return (
+                                <div key={employee.id} className="border-b border-border pb-2">
+                                  {rowOrderControls(employee)}
                                 <MobileAttendanceCard
-                                  key={employee.id}
                                   employee={employee}
                                   row={row}
                                   visibleColumns={visibleColumns}
@@ -2299,6 +2296,7 @@ export function TimesheetsTab({
                                   onUpdate={(patch) => updateAttendance(employee.id, patch)}
                                   totalHours={scheduledHours(row)}
                                 />
+                                </div>
                               );
                             })
                           )}

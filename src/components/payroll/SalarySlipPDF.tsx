@@ -210,6 +210,10 @@ export function SalarySlipModal({
         </div>
 
         {/* QR Code Container */}
+        <div className="mb-3 flex items-center justify-between gap-3 border-y border-border py-3">
+          <span className="text-xs font-semibold text-muted-foreground">Current Outstanding Advance Balance</span>
+          <strong className="shrink-0 text-sm tabular-nums text-foreground">{fmt(slip.outstandingAdvance)} OMR</strong>
+        </div>
         <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50/60 p-4">
           <span className="mb-2 text-xs font-semibold text-slate-700">
             Encrypted Verification QR Matrix

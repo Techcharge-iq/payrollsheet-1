@@ -1,4 +1,7 @@
 # Project rules
+- Attendance saves link dated site deployments atomically through the external attendance trigger; preserve future deployments and existing attendance allocations, so backdated entry never rewrites current site history.
+- Shared attendance-order helpers drive saved daily order and latest-sheet employee order in attendance/payroll reports; persist explicit sort_order without changing payment-bearing payroll rows.
+- Payroll entry and server deduction checks use advances recorded through today and reserve recoveries across all months; keep historical carry-forward helpers separate for historical reporting.
 
 - Payroll uses the existing external database; do not apply payroll infrastructure repairs to the unused managed database because they will not affect the app.
 - Salary rate selection lives in `src/lib/salary-history.ts` and ignores undated legacy records so schema repair cannot invent historical salary dates.

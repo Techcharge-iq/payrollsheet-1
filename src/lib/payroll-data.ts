@@ -11,6 +11,7 @@ import { hasProtectedPayrollPayment } from "./payroll-deletion";
 import { assertPaidBatchIdentityUnchanged, assertPayrollLineEditable, assertPayrollStatusTransition, editableAllocationLineIds, editablePayrollLines, hasLinePayment } from "./payroll-editability";
 import { fetchAllPages } from "./paged-query";
 import { isPayrollAttendanceSnapshot } from "./payroll-attendance-refresh";
+import { attendanceEmployeeOrder, compareAttendanceOrder } from "./attendance-order";
 
 export type TimesheetRecord = Tables<"timesheets">;
 export type PayrollSiteAllocation = Tables<"payroll_site_allocations">;
@@ -69,7 +70,7 @@ export function useTimesheetsForDate(workDate: string) {
       const rows = await readCachedRows<TimesheetRecord>("timesheets", { workDate });
       return rows
         .filter((row) => row.work_date === workDate)
-        .sort((a, b) => a.employee_id - b.employee_id);
+        .sort(compareAttendanceOrder);
     },
     enabled: /^\d{4}-\d{2}-\d{2}$/.test(workDate),
     staleTime: 60_000,
@@ -87,7 +88,7 @@ export function useTimesheetsForMonth(month: string) {
       const rows = await readCachedRows<TimesheetRecord>("timesheets", { month });
       return rows
         .filter((row) => row.work_date.startsWith(`${month}-`))
-        .sort((a, b) => a.work_date.localeCompare(b.work_date) || a.employee_id - b.employee_id);
+        .sort((a, b) => a.work_date.localeCompare(b.work_date) || compareAttendanceOrder(a, b));
     },
     enabled: /^\d{4}-(0[1-9]|1[0-2])$/.test(month),
     staleTime: 60_000,
@@ -279,11 +280,15 @@ export function useSaveTimesheets() {
         .from("timesheets")
         .upsert(rows, { onConflict: "employee_id,work_date" })
         .select("*");
-      if (error) throw error;
+      if (error) {
+        if (error.message.includes("sort_order")) throw new Error("Attendance order could not be saved. Apply fix-attendance-site-order.sql to the external payroll database, then retry; your entries are still here.");
+        throw error;
+      }
       await writeCachedRows("timesheets", data ?? []);
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["timesheets"] });
+      void qc.invalidateQueries({ queryKey: ["employee_site_assignments"] });
       void qc.invalidateQueries({ queryKey: ["payroll_site_allocations"] });
     },
   });
@@ -313,9 +318,10 @@ export function useBatches(month?: string, enabled = true) {
       if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
         throw new Error("Select a valid payroll month.");
       }
-      const [allBatches, allLines] = await Promise.all([
+      const [allBatches, allLines, attendance] = await Promise.all([
         readCachedRows<Tables<"payroll_batches">>("payroll_batches", month ? { month } : {}),
         readCachedRows<Tables<"payroll_lines">>("payroll_lines", month ? { month } : {}),
+        readCachedRows<TimesheetRecord>("timesheets", month ? { month } : {}),
       ]);
       const batches = allBatches;
       const lines = allLines;
@@ -325,6 +331,7 @@ export function useBatches(month?: string, enabled = true) {
           id: l.id,
           batch_id: l.batch_id,
           employee_id: l.employee_id,
+          sort_order: l.sort_order ?? null,
           foreman_user_id: l.foreman_user_id,
           foreman: l.foreman ?? "",
           hours: Number(l.hours),
@@ -360,7 +367,14 @@ export function useBatches(month?: string, enabled = true) {
         project_id: b.project_id,
         foreman_user_id: b.foreman_user_id,
         foreman: b.foreman ?? "",
-        lines: byBatch[b.id] ?? [],
+        lines: (() => {
+          const order = attendanceEmployeeOrder(attendance.filter((entry) => entry.work_date.startsWith(`${b.month}-`) && attendanceBelongsToBatch(entry, b)));
+          return [...(byBatch[b.id] ?? [])].sort((a, c) => {
+            const aIndex = order.indexOf(Number(a.employee_id));
+            const cIndex = order.indexOf(Number(c.employee_id));
+            return (aIndex < 0 ? Number.MAX_SAFE_INTEGER : aIndex) - (cIndex < 0 ? Number.MAX_SAFE_INTEGER : cIndex) || compareAttendanceOrder(a, c);
+          });
+        })(),
         status: b.status as PayrollBatchStatus,
         approved_by: b.approved_by,
         approved_at: b.approved_at,
@@ -397,6 +411,24 @@ export function usePayrollAdvanceBalancesBefore(month: string) {
     },
     enabled: /^\d{4}-(0[1-9]|1[0-2])$/.test(month),
     staleTime: 60_000,
+  });
+}
+
+export function useCurrentPayrollAdvanceBalances(month: string) {
+  return useQuery({
+    queryKey: ["payroll_advance_balance_before", "current", month],
+    queryFn: async () => {
+      const lines = await readCachedRows<Tables<"payroll_lines">>("payroll_lines");
+      const todayMonth = new Date().toISOString().slice(0, 7);
+      const balances = new Map<number, number>();
+      for (const line of lines) {
+        if (line.month === month || line.month > todayMonth) continue;
+        balances.set(line.employee_id, (balances.get(line.employee_id) ?? 0) + Number(line.new_advance ?? 0) - Number(line.prev_advance ?? 0));
+      }
+      // Keep negative recovery offsets until transaction advances have been added.
+      return [...balances].map(([employee_id, balance]) => ({ employee_id, balance }));
+    },
+    staleTime: 0,
   });
 }
 
@@ -529,6 +561,7 @@ export function useSaveBatch(canDelete = false) {
             ...(l.id ? { id: l.id } : {}),
             batch_id: batchId,
             employee_id: Number(l.employee_id),
+            ...(l.sort_order != null ? { sort_order: l.sort_order } : {}),
             foreman_user_id: l.foreman_user_id ?? batch.foreman_user_id ?? null,
             month: batch.month,
             foreman: l.foreman || batch.foreman,

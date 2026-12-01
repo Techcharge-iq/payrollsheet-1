@@ -13,6 +13,7 @@ export interface Employee {
 }
 
 export interface PayrollLine {
+  sort_order?: number | null;
   id?: string;
   batch_id?: string;
   employee_id: number | "";
@@ -434,6 +435,18 @@ export function advanceCarryForwardFromBalance(
   return Math.max(0, Math.round(balance * 1000) / 1000);
 }
 
+/** Entry balance before this month's site recoveries, including later advances recorded through today. */
+export function currentAdvanceEntryBalance(
+  employeeId: number | string,
+  payrollBalanceOutsideMonth: number,
+  advances: AdvanceTx[],
+  asOf = new Date().toISOString().slice(0, 10),
+) {
+  const issued = advancesIssued(employeeId, advances.filter((advance) =>
+    Boolean(advance.date) && advance.date.slice(0, 10) <= asOf));
+  return Math.max(0, Math.round((issued + payrollBalanceOutsideMonth) * 1000) / 1000);
+}
+
 /** Advance recovered through payroll (prev_advance column). */
 export function advancesRecovered(
   employeeId: number | string,
@@ -494,10 +507,12 @@ export function advanceOutstanding(
   employeeId: number | string,
   batches: PayrollBatch[],
   advances: AdvanceTx[] = [],
+  asOf = new Date().toISOString().slice(0, 10),
 ) {
+  const recorded = batches.filter((batch) => batch.month <= asOf.slice(0, 7));
   const bal =
-    advancesIssued(employeeId, advances) +
-    payrollAdvancesIssued(employeeId, batches) -
-    advancesRecovered(employeeId, batches);
+    advancesIssued(employeeId, advances.filter((advance) => Boolean(advance.date) && advance.date.slice(0, 10) <= asOf)) +
+    payrollAdvancesIssued(employeeId, recorded) -
+    advancesRecovered(employeeId, recorded);
   return Math.max(0, Math.round(bal * 1000) / 1000);
 }

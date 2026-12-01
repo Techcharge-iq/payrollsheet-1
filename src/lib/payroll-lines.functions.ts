@@ -19,6 +19,7 @@ const lineSchema = z
     id: z.string().uuid().optional(),
     batch_id: z.string().uuid(),
     employee_id: z.number().int().positive(),
+    sort_order: z.number().int().nonnegative().optional(),
     new_advance: z.number().min(0).max(1_000_000),
     food_deduction: z.number().min(0),
     prev_advance: z.number().min(0),

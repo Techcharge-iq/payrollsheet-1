@@ -38,6 +38,15 @@ beforeEach(() => {
   mock.employees = [{ id: 7, name: "Jabed" }]; mock.ranges = []; mock.orders = []; mock.failAt = null;
 });
 describe("Annexure A site isolation", () => {
+  it("prints workers in their latest saved attendance order instead of alphabetical order", async () => {
+    mock.employees = [{ id: 393, name: "Zahir" }, { id: 7, name: "Asha" }];
+    mock.rows = [
+      { employee_id: 7, site: "Seeb", regular_hours: 8, work_date: "2026-11-10", sort_order: 0 },
+      { employee_id: 393, site: "Seeb", regular_hours: 8, work_date: "2026-11-20", sort_order: 0 },
+      { employee_id: 7, site: "Seeb", regular_hours: 8, work_date: "2026-11-20", sort_order: 1 },
+    ];
+    expect((await fetchAnnexureAData("Seeb", "2026-11")).workers.map(worker => worker.employeeId)).toEqual([393, 7]);
+  });
   it("excludes Seeb Phase 2 when Seeb is selected", async () => {
     mock.rows = [
       { employee_id: 7, site: " Seeb ", regular_hours: 8, status: "PRESENT" },

@@ -124,6 +124,7 @@ export type Database = {
       };
       payroll_lines: {
         Row: {
+          sort_order?: number | null;
           batch_id: string;
           created_at: string;
           calculation_version: string | null;
@@ -151,6 +152,7 @@ export type Database = {
           rate: number;
         };
         Insert: {
+          sort_order?: number | null;
           batch_id: string;
           created_at?: string;
           calculation_version?: string | null;
@@ -178,6 +180,7 @@ export type Database = {
           rate?: number;
         };
         Update: {
+          sort_order?: number | null;
           batch_id?: string;
           created_at?: string;
           calculation_version?: string | null;
@@ -223,6 +226,7 @@ export type Database = {
       };
       timesheets: {
         Row: {
+          sort_order?: number | null;
           id: string;
           employee_id: number;
           site: string;
@@ -241,6 +245,7 @@ export type Database = {
           created_at: string;
         };
         Insert: {
+          sort_order?: number | null;
           id?: string;
           employee_id: number;
           site: string;
@@ -257,6 +262,7 @@ export type Database = {
           created_at?: string;
         };
         Update: {
+          sort_order?: number | null;
           id?: string;
           employee_id?: number;
           site?: string;

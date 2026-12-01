@@ -8,6 +8,39 @@ const foremanUserId = "00000000-0000-4000-8000-000000000002";
 const northCampusId = "00000000-0000-4000-8000-000000000010";
 const timestamp = "2026-10-05T00:00:00.000Z";
 
+for (const mobile of [false, true]) {
+  test(`attendance saves manually reordered unassigned employees (${mobile ? "mobile" : "desktop"})`, async ({ page }) => {
+    const backend = await mockPayrollBackend(page, "admin");
+    const template = backend.state.employees[0];
+    if (!template) throw new Error("Missing employee fixture");
+    backend.state.employees.push({ ...template, id: 393, name: "Zahir Ali", id_number: "E-393" });
+    await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1068, height: 634 });
+    await page.goto("/");
+    if (mobile) await expect(page.getByRole("button", { name: /Menu ·/ })).toBeVisible({ timeout: 20_000 });
+    else await expect(page.getByRole("navigation", { name: "Application menu" })).toBeAttached({ timeout: 20_000 });
+    await openTab(page, "Daily Timesheets", mobile);
+    await page.getByRole("button", { name: /North Campus/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Daily timesheet editor" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Select employees…" }).click();
+    await dialog.getByRole("checkbox", { name: /Asha Khan/ }).check();
+    await dialog.getByRole("checkbox", { name: /Zahir Ali/ }).check();
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await dialog.getByRole("button", { name: "Move Zahir Ali up", exact: true }).click();
+    await dialog.screenshot({ path: `/tmp/browser/attendance-order-${mobile ? "mobile" : "desktop"}.png` });
+    await dialog.getByRole("button", { name: "Save Changes", exact: true }).click();
+    await expect.poll(() => backend.state.timesheets.length).toBe(2);
+    expect(backend.state.timesheets.map((row) => [row["employee_id"], row["sort_order"], row["site"]])).toEqual([[393, 0, "North Campus"], [1, 1, "North Campus"]]);
+    await page.reload();
+    if (mobile) await expect(page.getByRole("button", { name: /Menu ·/ })).toBeVisible({ timeout: 20_000 });
+    else await expect(page.getByRole("navigation", { name: "Application menu" })).toBeAttached({ timeout: 20_000 });
+    await openTab(page, "Daily Timesheets", mobile);
+    await page.getByRole("button", { name: /North Campus/ }).click();
+    await expect(dialog.getByRole("button", { name: "Move Zahir Ali up", exact: true })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Move Asha Khan up", exact: true })).toBeEnabled();
+  });
+}
+
 interface MockState {
   employees: Array<Record<string, unknown>>;
   payroll_batches: Array<Record<string, unknown>>;

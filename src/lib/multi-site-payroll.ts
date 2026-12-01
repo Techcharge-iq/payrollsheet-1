@@ -70,7 +70,7 @@ export function priorMonthlyFood(batches: PayrollBatch[], employeeId: number, mo
 export function remainingAdvanceForBatch(batches: PayrollBatch[], employeeId: number | string, month: string, batchId: string | null, opening: number): number {
   const recovered = batches.filter((batch) => batch.month === month && batch.id !== batchId)
     .flatMap((batch) => batch.lines).filter((line) => String(line.employee_id) === String(employeeId))
-    .reduce((sum, line) => sum + toNum(line.prev_advance), 0);
+    .reduce((sum, line) => sum + toNum(line.prev_advance) - toNum(line.new_advance), 0);
   return Math.max(0, Math.round((opening - recovered) * 1000) / 1000);
 }
 

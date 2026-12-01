@@ -1,4 +1,4 @@
-import { advanceCarryForward, toNum, type AdvanceTx, type PayrollBatch, type PayrollLine } from "./payroll";
+import { advanceOutstanding, type AdvanceTx, type PayrollBatch, type PayrollLine } from "./payroll";
 import { advanceRecoverySite, sameSite, type SiteEntry } from "./multi-site-payroll";
 import type { FoodDeployment } from "./food-calendar";
 import { assertPayrollLineEditable } from "./payroll-editability";
@@ -33,7 +33,6 @@ export function assertPayrollDeductionLimits(
     if (amounts.some((amount) => !Number.isFinite(amount) || amount < 0)) throw new Error("Payroll deductions and earnings must be valid non-negative amounts.");
     const monthEntries = entries.filter((entry) => entry.employee_id === row.employee_id && entry.work_date.startsWith(`${batch.month}-`));
     const allSites = ["", "multiple sites", "all sites"].includes(batch.site.trim().toLowerCase());
-    const otherLines = reserved.filter((item) => item.month === batch.month).flatMap((item) => item.lines).filter((line) => Number(line.employee_id) === row.employee_id);
     // Food is suggested at 1 OMR/day during generation, but the entered amount is always accepted (user may deduct more).
     const employeeBatchSites = batches.filter((item) => item.month === batch.month &&
       (item.lines.some((line) => Number(line.employee_id) === row.employee_id) ||
@@ -47,8 +46,7 @@ export function assertPayrollDeductionLimits(
     if (row.prev_advance > 0 && !allSites && !sameSite(latestSite, batch.site)) {
       throw new Error(`Employee ${row.employee_id}: recover personal advances only in the last active site's payroll batch.`);
     }
-    const opening = advanceCarryForward(row.employee_id, batch.month, batches, advances);
-    const available = opening + otherLines.reduce((sum, line) => sum + toNum(line.new_advance) - toNum(line.prev_advance), 0) + row.new_advance;
+    const available = advanceOutstanding(row.employee_id, reserved, advances) + row.new_advance;
     if (row.prev_advance > Math.max(0, available) + 0.001) throw new Error(`Employee ${row.employee_id}: advance deduction exceeds the remaining balance after other site batches.`);
     if (row.prev_advance > Math.max(0, row.gross_pay - row.food_deduction - row.other_deduction) + 0.001) throw new Error(`Employee ${row.employee_id}: advance deduction exceeds site net earnings.`);
     const reservedBatch = reserved.find((item) => item.id === row.batch_id);

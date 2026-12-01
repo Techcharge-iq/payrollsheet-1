@@ -1,3 +1,4 @@
+import { attendanceEmployeeOrder } from "@/lib/attendance-order";
 import { jsPDF } from "jspdf";
 import { dbAny } from "@/integrations/supabase/external-client";
 import { fmt, monthLabel, toNum } from "@/lib/payroll";
@@ -99,11 +100,12 @@ export async function fetchAnnexureAData(siteIdOrName: string, month: string): P
     overtime_hours?: number;
     status?: string;
     work_date?: string;
+    sort_order?: number | null;
   }> = [];
   for (let start = 0; ; start += pageSize) {
       const { data: page, error: timesheetError } = await dbAny
         .from("timesheets")
-        .select("employee_id, project_id, site, total_hours, regular_hours, overtime_hours, status, work_date")
+        .select("*")
         .gte("work_date", startDate)
         .lte("work_date", endDate)
         .order("id", { ascending: true })
@@ -124,12 +126,14 @@ export async function fetchAnnexureAData(siteIdOrName: string, month: string): P
           overtime_hours?: number;
           status?: string;
           work_date?: string;
+          sort_order?: number | null;
         }) => ({
           employee_id: Number(ts.employee_id),
           verified_hours: Number(ts.regular_hours ?? ts.total_hours ?? 0),
           overtime_hours: Number(ts.overtime_hours || 0),
           status: ts.status || "PRESENT",
           work_date: ts.work_date,
+          sort_order: ts.sort_order,
         }));
 
   // 5. Aggregate metrics per worker
@@ -169,7 +173,8 @@ export async function fetchAnnexureAData(siteIdOrName: string, month: string): P
     workerAggMap.set(empId, existing);
   }
 
-  const workers = Array.from(workerAggMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const employeeOrder = attendanceEmployeeOrder(attendanceRows.map((row) => ({ employee_id: row.employee_id, ...(row.work_date ? { work_date: row.work_date } : {}), ...(row.sort_order != null ? { sort_order: row.sort_order } : {}) })));
+  const workers = Array.from(workerAggMap.values()).sort((a, b) => employeeOrder.indexOf(a.employeeId) - employeeOrder.indexOf(b.employeeId));
 
   const totalWorkers = workers.length;
   const totalManDays = workers.reduce((acc, w) => acc + w.manDays, 0);

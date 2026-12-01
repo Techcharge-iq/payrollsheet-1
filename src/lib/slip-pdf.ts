@@ -526,7 +526,7 @@ async function drawSlip(doc: jsPDF, rawSlip: SlipInput, headerImage: HeaderImage
       { label: "TOTAL DEDUCT", value: money(totalDeductions) },
       { label: "NET SALARY", value: money(net), emphasis: true, highlight: true },
       {
-        label: "OUTSTANDING",
+        label: "CURRENT ADV BAL",
         value: money(outstandingVal),
         outlineRed: outstandingVal > 1,
       },

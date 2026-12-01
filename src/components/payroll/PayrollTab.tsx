@@ -1,3 +1,4 @@
+import { attendanceEmployeeOrder } from "@/lib/attendance-order";
 import {
   attendanceBelongsToBatch,
   advanceRecoverySite,
@@ -38,7 +39,7 @@ import {
 import {
   computeNet,
   fmt,
-  advanceCarryForwardFromBalance,
+  currentAdvanceEntryBalance,
   calculatePayroll,
   currentPayrollMonth,
   lineGross,
@@ -58,7 +59,7 @@ import {
 } from "@/lib/payroll";
 import {
   useBatches,
-  usePayrollAdvanceBalancesBefore,
+  useCurrentPayrollAdvanceBalances,
   useTimesheetsForMonth,
 } from "@/lib/payroll-data";
 import { useActiveForemen, useProjects } from "@/lib/management-data";
@@ -637,7 +638,7 @@ export function PayrollTab({
     },
   });
   const salaryHistory = salaryHistoryQuery.data ?? [];
-  const advanceBalancesQuery = usePayrollAdvanceBalancesBefore(month);
+  const advanceBalancesQuery = useCurrentPayrollAdvanceBalances(month);
   const historicalAdvanceBalances = useMemo(
     () =>
       new Map((advanceBalancesQuery.data ?? []).map((entry) => [entry.employee_id, entry.balance])),
@@ -645,9 +646,8 @@ export function PayrollTab({
   );
   const carryForward = useCallback(
     (employeeId: number | string) =>
-      advanceCarryForwardFromBalance(
+      currentAdvanceEntryBalance(
         employeeId,
-        month,
         historicalAdvanceBalances.get(Number(employeeId)) ?? 0,
         advances,
       ),
@@ -821,7 +821,8 @@ export function PayrollTab({
       number,
       { regularHours: number; overtimeHours: number; foremen: Set<string> }
     >();
-    monthlyEntries.forEach((entry) => {
+    const employeeOrder = attendanceEmployeeOrder(monthlyEntries);
+    [...monthlyEntries].sort((a, b) => employeeOrder.indexOf(a.employee_id) - employeeOrder.indexOf(b.employee_id)).forEach((entry) => {
       if (entry.status !== "PRESENT" && entry.status !== "HALF_DAY") return;
       const total = totals.get(entry.employee_id) ?? {
         regularHours: 0,
@@ -949,7 +950,7 @@ export function PayrollTab({
       });
       const line: PayrollLine = {
         employee_id: employee.id,
-        foreman: total.foremen.size === 1 ? [...total.foremen][0]! : "Multiple foremen",
+        foreman: total.foremen.size === 1 ? ([...total.foremen][0] ?? "") : "Multiple foremen",
         foreman_user_id:
           total.foremen.size === 1
             ? (foremen.find((item) => item.full_name === [...total.foremen][0])?.user_id ?? null)
@@ -958,6 +959,7 @@ export function PayrollTab({
         rate: effectiveRate,
         rate_segments: rateSegments,
         food_deduction: foodDeduction,
+        sort_order: lines.length,
         prev_advance: advanceDeduction || "",
         new_advance: 0,
         other_deduction: 0,
@@ -1376,7 +1378,7 @@ export function PayrollTab({
           .filter((batch) => !plannedBatchIds.has(batch.id))
           .flatMap((batch) => batch.lines)
           .filter((item) => Number(item.employee_id) === employeeId)
-          .reduce((sum, item) => sum + toNum(item.prev_advance), 0);
+          .reduce((sum, item) => sum + toNum(item.prev_advance) - toNum(item.new_advance), 0);
         const remaining = Math.max(0, carryForward(employeeId) - fixedRecovery);
         const room = Math.max(
           0,
@@ -2393,7 +2395,7 @@ export function PayrollTab({
                             {l.employee_id !== "" && (carry > 0 || toNum(l.new_advance) > 0) && (
                               <div className="mt-1 space-y-0.5 text-[10px] font-semibold">
                                 <p className="text-warn">
-                                  Outstanding from previous months: {fmt(carry)}
+                                  Current outstanding advance: {fmt(carry)}
                                 </p>
                                 <p className="text-slate-600">
                                   Adv deduction now: {fmt(Math.min(toNum(l.prev_advance), carry))} ·

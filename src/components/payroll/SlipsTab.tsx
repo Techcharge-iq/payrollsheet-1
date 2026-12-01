@@ -41,7 +41,7 @@ export function SlipsTab({ employees, batches, advances, notify }: Props) {
   const [month, setMonth] = useState(currentPayrollMonth);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [sortKey, setSortKey] = useState<SortKey>("employee");
+  const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -70,6 +70,7 @@ export function SlipsTab({ employees, batches, advances, notify }: Props) {
         });
       });
     return out.sort((a, b) => {
+      if (!sortKey) return 0;
       const aValue =
         sortKey === "employee"
           ? a.employee.name

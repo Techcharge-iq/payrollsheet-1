@@ -1,3 +1,4 @@
+import { attendanceEmployeeOrder } from "@/lib/attendance-order";
 import { useCallback, useMemo, useState } from "react";
 import {
   CalendarDays,
@@ -406,9 +407,10 @@ export function AttendanceReportTab({ employees }: Props) {
         current.overtime += toNum(entry.overtime_hours);
         grouped.set(entry.employee_id, current);
       });
+    const employeeOrder = attendanceEmployeeOrder(reportRows.filter((entry) => entry.site === site));
     return [...grouped.entries()]
       .map(([id, summary]) => ({ id, ...summary }))
-      .sort((a, b) => (a.employee?.name ?? "").localeCompare(b.employee?.name ?? ""));
+      .sort((a, b) => employeeOrder.indexOf(a.id) - employeeOrder.indexOf(b.id));
   }, [employeeDeductions, employees, reportRows, site]);
 
   const siteTotals = siteRows.reduce(
