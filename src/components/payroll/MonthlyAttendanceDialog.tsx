@@ -338,6 +338,34 @@ const MonthDayRow = memo(function MonthDayRow({
   );
 });
 
+interface DayTotals {
+  workDays: number;
+  absentDays: number;
+  hours: number;
+}
+
+function DayTotalsRow({ summary, colSpan }: { summary: DayTotals; colSpan: number }) {
+  return (
+    <tfoot className="border-t-2 border-slate-300 bg-slate-50 text-[11px] font-bold text-navy">
+      <tr>
+        <td className="px-2 py-1.5" colSpan={colSpan}>
+          <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+            <span className="text-slate-600">
+              Working days: <b className="text-emerald-700">{summary.workDays}</b>
+            </span>
+            <span className="text-slate-600">
+              Absent days: <b className="text-red-700">{summary.absentDays}</b>
+            </span>
+            <span className="rounded-md bg-navy-soft px-2 py-0.5">
+              Total hours: <b>{summary.hours.toFixed(1)}</b>
+            </span>
+          </span>
+        </td>
+      </tr>
+    </tfoot>
+  );
+}
+
 export function MonthlyAttendanceDialog({
   employees,
   saving,
@@ -708,19 +736,37 @@ export function MonthlyAttendanceDialog({
     [notify, totalMonthDays, updateDay],
   );
 
-  const monthSummary = useMemo(() => {
-    let workDays = 0;
-    let absentDays = 0;
-    let hours = 0;
-    for (const row of Object.values(days)) {
-      if (row.status === "ABSENT") absentDays += 1;
-      else if (row.status && worked(row.status)) {
-        workDays += 1;
-        hours += Number(row.totalHours) || 0;
+  const summarizeDays = useCallback(
+    (dayList: number[]): DayTotals => {
+      let workDays = 0;
+      let absentDays = 0;
+      let hours = 0;
+      for (const day of dayList) {
+        const row = days[day];
+        if (!row) continue;
+        if (row.status === "ABSENT") absentDays += 1;
+        else if (row.status && worked(row.status)) {
+          workDays += 1;
+          hours += Number(row.totalHours) || 0;
+        }
       }
-    }
-    return { workDays, absentDays, hours };
-  }, [days]);
+      return { workDays, absentDays, hours };
+    },
+    [days],
+  );
+
+  const monthSummary = useMemo(
+    () => summarizeDays(calendarDays),
+    [calendarDays, summarizeDays],
+  );
+  const firstHalfSummary = useMemo(
+    () => summarizeDays(daysFirstHalf),
+    [daysFirstHalf, summarizeDays],
+  );
+  const secondHalfSummary = useMemo(
+    () => summarizeDays(daysSecondHalf),
+    [daysSecondHalf, summarizeDays],
+  );
 
   const applyDefaultsToAllDays = () => {
     if (!resolvedDefaultProject && !resolvedDefaultForeman) {
@@ -1374,6 +1420,7 @@ export function MonthlyAttendanceDialog({
                   Loading attendance for {month}…
                 </p>
               ) : (
+                <>
                 <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                   <div className="overflow-x-auto rounded-lg border border-border shadow-sm bg-white">
                     <div className="bg-navy-soft px-3 py-2 text-xs font-bold text-navy border-b border-border flex justify-between items-center">
@@ -1411,6 +1458,12 @@ export function MonthlyAttendanceDialog({
                           );
                         })}
                       </tbody>
+                      <DayTotalsRow
+                        summary={firstHalfSummary}
+                        colSpan={
+                          5 + (visibleColumns.inTime ? 1 : 0) + (visibleColumns.outTime ? 1 : 0)
+                        }
+                      />
                     </table>
                   </div>
 
@@ -1450,9 +1503,31 @@ export function MonthlyAttendanceDialog({
                           );
                         })}
                       </tbody>
+                      <DayTotalsRow
+                        summary={secondHalfSummary}
+                        colSpan={
+                          5 + (visibleColumns.inTime ? 1 : 0) + (visibleColumns.outTime ? 1 : 0)
+                        }
+                      />
                     </table>
                   </div>
                 </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-navy-soft px-3 py-2 text-xs font-bold text-navy">
+                  <span className="mr-auto text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Month total
+                  </span>
+                  <span className="rounded-md bg-emerald-50 px-2 py-1 text-emerald-700">
+                    Working days: <b>{monthSummary.workDays}</b>
+                  </span>
+                  <span className="rounded-md bg-red-50 px-2 py-1 text-red-700">
+                    Absent days: <b>{monthSummary.absentDays}</b>
+                  </span>
+                  <span className="rounded-md bg-white px-2 py-1">
+                    Total hours: <b>{monthSummary.hours.toFixed(1)}</b>
+                  </span>
+                </div>
+                </>
               )}
             </div>
           </div>
