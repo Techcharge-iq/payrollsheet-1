@@ -410,13 +410,19 @@ BEFORE DELETE ON public.payroll_batches
 FOR EACH ROW EXECUTE FUNCTION public.prevent_paid_payroll_batch_delete();
 
 -- Initialize individual statuses for existing lines.
-UPDATE public.payroll_lines l
-SET payment_status = CASE
-      WHEN COALESCE(l.net_pay,l.net_salary,0)<=0 THEN 'NO_PAYMENT_DUE'
-      WHEN COALESCE(l.paid,0)<=0 THEN 'UNPAID'
-      WHEN l.paid>=COALESCE(l.net_pay,l.net_salary,0)-0.0005 THEN 'PAID'
-      ELSE 'PARTIALLY_PAID'
-    END,
-    payment_status_updated_at=now();
+DO $$
+BEGIN
+  PERFORM set_config('app.allow_payroll_payment_update', 'true', true);
+  UPDATE public.payroll_lines l
+  SET payment_status = CASE
+        WHEN COALESCE(l.net_pay,l.net_salary,0)<=0 THEN 'NO_PAYMENT_DUE'
+        WHEN COALESCE(l.paid,0)<=0 THEN 'UNPAID'
+        WHEN l.paid>=COALESCE(l.net_pay,l.net_salary,0)-0.0005 THEN 'PAID'
+        ELSE 'PARTIALLY_PAID'
+      END,
+      payment_status_updated_at=now();
+  PERFORM set_config('app.allow_payroll_payment_update', '', true);
+END;
+$$;
 
 NOTIFY pgrst, 'reload schema';

@@ -1,6 +1,15 @@
 -- Forward migration for production database. It does not alter existing transactions.
 -- Apply only after the payment-control migration is deployed.
 
+DO $$
+BEGIN
+  IF to_regclass('public.payroll_payment_transactions') IS NULL THEN
+    RAISE EXCEPTION
+      'Missing public.payroll_payment_transactions. Apply supabase/migrations/20261124000000_payroll_payment_control.sql first, then rerun this migration.';
+  END IF;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.enforce_payroll_payment_scope()
 RETURNS TRIGGER
 LANGUAGE plpgsql
