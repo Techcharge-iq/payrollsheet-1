@@ -197,11 +197,21 @@ BEGIN
     FOR UPDATE OF l;
 
     IF NOT FOUND THEN RAISE EXCEPTION 'Payroll line % was not found', item->>'payroll_line_id'; END IF;
-    IF line_record.batch_status NOT IN ('APPROVED','PAID','LOCKED','LEGACY') THEN
-      RAISE EXCEPTION 'Payments are only allowed against approved or paid payroll records';
+    IF line_record.batch_status NOT IN ('APPROVED','PAID') THEN
+      RAISE EXCEPTION 'Payments are only allowed against Approved or Paid payroll records';
     END IF;
     IF line_record.employee_id <> (item->>'employee_id')::BIGINT THEN
       RAISE EXCEPTION 'Employee identity does not match payroll line';
+    END IF;
+    IF NOT public.has_payroll_role(ARRAY['admin','hr'])
+       AND NOT (
+         public.has_payroll_role(ARRAY['manager'])
+         AND public.can_access_employee_project(
+           line_record.employee_id,
+           line_record.batch_project_id
+         )
+       ) THEN
+      RAISE EXCEPTION 'You do not have access to this payroll employee and site';
     END IF;
 
     net_amount := ROUND(COALESCE(line_record.net_pay, line_record.net_salary, 0), 3);
@@ -222,7 +232,8 @@ BEGIN
     VALUES (
       line_record.id, line_record.employee_id, line_record.batch_id,
       line_record.month, line_record.batch_project_id, line_record.batch_site,
-      line_record.foreman_user_id, line_record.foreman,
+      line_record.foreman_user_id,
+      COALESCE(NULLIF(btrim(line_record.foreman),''),NULLIF(btrim(line_record.batch_foreman),''),'Unassigned'),
       COALESCE(NULLIF(item->>'payment_date','')::DATE, CURRENT_DATE),
       payment_amount,
       UPPER(COALESCE(NULLIF(item->>'payment_method',''), 'OTHER')),
@@ -239,7 +250,7 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION public.record_payroll_payments(JSONB,TEXT) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.record_payroll_payments(JSONB,TEXT) TO authenticated;
+ALTER FUNCTION public.record_payroll_payments(JSONB,TEXT) OWNER TO postgres;
 
 CREATE OR REPLACE FUNCTION public.reverse_payroll_payment(
   p_transaction_id UUID,
@@ -292,39 +303,11 @@ BEGIN
   RETURN reversal_id;
 END;
 $$;
+
 REVOKE ALL ON FUNCTION public.reverse_payroll_payment(UUID,TEXT) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.reverse_payroll_payment(UUID,TEXT) TO authenticated;
+ALTER FUNCTION public.reverse_payroll_payment(UUID,TEXT) OWNER TO postgres;
 
--- Backfill existing line totals only when no transaction history exists.
-INSERT INTO public.payroll_payment_transactions (
-  payroll_line_id, employee_id, batch_id, payroll_month, site_id, site_name,
-  foreman_user_id, foreman_name, payment_date, amount, payment_method,
-  reference_number, recorded_by, transaction_status, notes, source, idempotency_key
-)
-SELECT l.id, l.employee_id, l.batch_id, l.month,
-       b.project_id, b.site, l.foreman_user_id, l.foreman,
-       COALESCE(b.paid_at::DATE, b.approved_at::DATE, b.created_at::DATE, CURRENT_DATE),
-       ROUND(l.paid,3), 'OTHER', NULL,
-       COALESCE(b.paid_by,b.approved_by),
-       'COMPLETED',
-       'Imported existing payroll paid balance; no original transaction detail was available.',
-       'LEGACY_IMPORT', 'legacy-import-' || l.id::TEXT
-FROM public.payroll_lines l
-JOIN public.payroll_batches b ON b.id=l.batch_id
-WHERE l.paid > 0
-  AND NOT EXISTS (
-    SELECT 1 FROM public.payroll_payment_transactions t
-    WHERE t.payroll_line_id=l.id
-  )
-  AND COALESCE(b.paid_by,b.approved_by) IS NOT NULL
-ON CONFLICT DO NOTHING;
-
-CREATE TRIGGER payroll_payment_transactions_audit_log_trg
-AFTER INSERT OR UPDATE OR DELETE ON public.payroll_payment_transactions
-FOR EACH ROW EXECUTE FUNCTION public.capture_audit_log();
-
--- Permit only the payment RPC to reconcile payroll_lines.paid, while keeping
--- all existing payroll calculation fields protected.
+-- Install the replacement line lifecycle guard before importing legacy paid balances.
 CREATE OR REPLACE FUNCTION public.enforce_payroll_line_lifecycle()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -354,20 +337,17 @@ BEGIN
   FOR UPDATE;
   IF TG_OP = 'INSERT' THEN
     IF current_status IS NULL THEN RAISE EXCEPTION 'Payroll batch does not exist'; END IF;
-    IF NOT public.has_payroll_role(ARRAY['admin']) AND current_status NOT IN ('DRAFT','REVIEW') THEN
+    IF NOT public.has_payroll_role(ARRAY['admin'])
+       AND current_status NOT IN ('DRAFT','REVIEW') THEN
       RAISE EXCEPTION 'Payroll lines can only be added to DRAFT or REVIEW batches';
     END IF;
   ELSE
-    SELECT b.status INTO old_status
-    FROM public.payroll_batches b
-    WHERE b.id=OLD.batch_id
-    FOR UPDATE;
-
     IF current_setting('app.allow_payroll_payment_update', true) = 'true'
        AND (to_jsonb(NEW) - 'paid' - 'payment_status' - 'payment_status_updated_at')
            IS NOT DISTINCT FROM
            (to_jsonb(OLD) - 'paid' - 'payment_status' - 'payment_status_updated_at') THEN
-      IF NEW.paid < 0 OR NEW.paid > COALESCE(NEW.net_pay, NEW.net_salary, 0) THEN
+      IF NEW.paid < 0
+         OR NEW.paid > COALESCE(NEW.net_pay,NEW.net_salary,0) THEN
         RAISE EXCEPTION 'Paid amount cannot exceed the approved net payable';
       END IF;
       RETURN NEW;
@@ -378,12 +358,44 @@ BEGIN
     END IF;
   END IF;
 
-  IF NEW.paid < 0 OR NEW.paid > COALESCE(NEW.net_pay, NEW.net_salary, 0) THEN
+  IF NEW.paid < 0
+     OR NEW.paid > COALESCE(NEW.net_pay,NEW.net_salary,0) THEN
     RAISE EXCEPTION 'Paid amount cannot exceed net payable';
   END IF;
   RETURN NEW;
 END;
 $$;
+ALTER FUNCTION public.enforce_payroll_line_lifecycle() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.enforce_payroll_line_lifecycle()
+FROM PUBLIC, anon, authenticated;
+
+-- Backfill existing line totals only when no transaction history exists.
+INSERT INTO public.payroll_payment_transactions (
+  payroll_line_id, employee_id, batch_id, payroll_month, site_id, site_name,
+  foreman_user_id, foreman_name, payment_date, amount, payment_method,
+  reference_number, recorded_by, transaction_status, notes, source, idempotency_key
+)
+SELECT l.id, l.employee_id, l.batch_id, l.month,
+       b.project_id, b.site, l.foreman_user_id, l.foreman,
+       COALESCE(b.paid_at::DATE, b.approved_at::DATE, b.created_at::DATE, CURRENT_DATE),
+       ROUND(l.paid,3), 'OTHER', NULL,
+       COALESCE(b.paid_by,b.approved_by),
+       'COMPLETED',
+       'Imported existing payroll paid balance; no original transaction detail was available.',
+       'LEGACY_IMPORT', 'legacy-import-' || l.id::TEXT
+FROM public.payroll_lines l
+JOIN public.payroll_batches b ON b.id=l.batch_id
+WHERE l.paid > 0
+  AND NOT EXISTS (
+    SELECT 1 FROM public.payroll_payment_transactions t
+    WHERE t.payroll_line_id=l.id
+  )
+  AND COALESCE(b.paid_by,b.approved_by) IS NOT NULL
+ON CONFLICT DO NOTHING;
+
+CREATE TRIGGER payroll_payment_transactions_audit_log_trg
+AFTER INSERT OR UPDATE OR DELETE ON public.payroll_payment_transactions
+FOR EACH ROW EXECUTE FUNCTION public.capture_audit_log();
 
 -- Payment transactions protect batch deletion independently of the old paid cache.
 CREATE OR REPLACE FUNCTION public.prevent_paid_payroll_batch_delete()

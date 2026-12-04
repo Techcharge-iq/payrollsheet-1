@@ -51,27 +51,29 @@ async function callOpenRouterVision(file: File, employees: Array<{ id: number; n
     data: { base64Image: base64, mimeType: file.type || "image/jpeg", employees },
   });
   const records = Array.isArray(parsed?.records)
-    ? parsed.records.map((record: Record<string, unknown>) => ({
-        employeeId: Number(record["employeeId"] ?? record["id"] ?? 0),
-        employeeName:
-          typeof record["employeeName"] === "string" ? record["employeeName"] : undefined,
-        status: (record["status"] as VisionStatus) || "PRESENT",
-        inTime: typeof record["inTime"] === "string" ? record["inTime"] : undefined,
-        outTime: typeof record["outTime"] === "string" ? record["outTime"] : undefined,
-        breakHours: typeof record["breakHours"] === "number" ? record["breakHours"] : undefined,
-        regularHours:
-          typeof record["regularHours"] === "number" ? record["regularHours"] : undefined,
-        overtimeHours:
-          typeof record["overtimeHours"] === "number" ? record["overtimeHours"] : undefined,
-        remarks: typeof record["remarks"] === "string" ? record["remarks"] : undefined,
-      }))
+    ? parsed.records.map((record: Record<string, unknown>) => {
+        const draft: VisionDraftRecord = {
+          employeeId: Number(record["employeeId"] ?? record["id"] ?? 0),
+          status: (record["status"] as VisionStatus) || "PRESENT",
+        };
+        if (typeof record["employeeName"] === "string") draft.employeeName = record["employeeName"];
+        if (typeof record["inTime"] === "string") draft.inTime = record["inTime"];
+        if (typeof record["outTime"] === "string") draft.outTime = record["outTime"];
+        if (typeof record["breakHours"] === "number") draft.breakHours = record["breakHours"];
+        if (typeof record["regularHours"] === "number") draft.regularHours = record["regularHours"];
+        if (typeof record["overtimeHours"] === "number")
+          draft.overtimeHours = record["overtimeHours"];
+        if (typeof record["remarks"] === "string") draft.remarks = record["remarks"];
+        return draft;
+      })
     : [];
 
-  return {
+  const result: Pick<VisionExtractionResult, "records" | "warnings" | "note"> = {
     records,
     warnings: Array.isArray(parsed?.warnings) ? parsed.warnings.filter(Boolean) : [],
-    note: typeof parsed?.note === "string" ? parsed.note : undefined,
-  } satisfies Pick<VisionExtractionResult, "records" | "warnings" | "note">;
+  };
+  if (typeof parsed?.note === "string") result.note = parsed.note;
+  return result;
 }
 
 export async function uploadTimesheetImage(file: File) {
@@ -130,7 +132,7 @@ export async function extractAttendanceFromImage(
     const parsed = await callOpenRouterVision(file, employees);
     const records = parsed.records;
 
-    return {
+    const result: VisionExtractionResult = {
       records,
       sourceUrl: uploaded.publicUrl,
       storagePath: uploaded.storagePath,
@@ -138,8 +140,9 @@ export async function extractAttendanceFromImage(
         ...(parsed.warnings ?? []),
         ...(records.length === 0 ? ["No rows were detected."] : []),
       ].filter(Boolean),
-      note: parsed.note,
     };
+    if (typeof parsed.note === "string") result.note = parsed.note;
+    return result;
   } catch (error) {
     return {
       records: [],
