@@ -5,22 +5,22 @@ export type VisionStatus = "PRESENT" | "ABSENT" | "HALF_DAY" | "LEAVE" | "HOLIDA
 
 export interface VisionDraftRecord {
   employeeId: number;
-  employeeName?: string;
+  employeeName?: string | undefined;
   status: VisionStatus;
-  inTime?: string;
-  outTime?: string;
-  breakHours?: number;
-  regularHours?: number;
-  overtimeHours?: number;
-  remarks?: string;
+  inTime?: string | undefined;
+  outTime?: string | undefined;
+  breakHours?: number | undefined;
+  regularHours?: number | undefined;
+  overtimeHours?: number | undefined;
+  remarks?: string | undefined;
 }
 
 export interface VisionExtractionResult {
   records: VisionDraftRecord[];
-  sourceUrl?: string;
-  storagePath?: string;
+  sourceUrl?: string | undefined;
+  storagePath?: string | undefined;
   warnings: string[];
-  note?: string;
+  note?: string | undefined;
 }
 
 function makeSafeName(file: File) {
