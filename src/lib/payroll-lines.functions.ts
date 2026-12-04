@@ -14,7 +14,7 @@ import { assertPayrollDeductionLimits } from "./payroll-deduction-guard";
 import type { FoodDeployment } from "./food-calendar";
 import { nextPayrollMonth, type AdvanceTx, type PayrollBatch, type PayrollLine } from "./payroll";
 
-const PAYROLL_WRITERS = new Set(["admin", "hr", "manager", "foreman"]);
+const PAYROLL_WRITERS = new Set(["admin", "hr", "manager"]);
 // Only these roles may record a new advance on a payroll line.
 const ADVANCE_ISSUERS = new Set(["admin", "hr"]);
 
