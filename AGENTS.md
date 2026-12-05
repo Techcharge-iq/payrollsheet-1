@@ -1,4 +1,5 @@
 # Project rules
+- Monthly matrix imports resolve unique existing employee IDs before punctuation-normalized names, validate dated columns against the selected month, and use sheet metadata only when defaults are empty; ambiguous identities must fail rather than create employees.
 - Attendance saves link dated site deployments atomically through the external attendance trigger; preserve future deployments and existing attendance allocations, so backdated entry never rewrites current site history.
 - Shared attendance-order helpers drive saved daily order and latest-sheet employee order in attendance/payroll reports; persist explicit sort_order without changing payment-bearing payroll rows.
 - Payroll entry and server deduction checks use advances recorded through today and reserve recoveries across all months; keep historical carry-forward helpers separate for historical reporting.

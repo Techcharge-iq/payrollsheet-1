@@ -73,7 +73,7 @@ function resolveWorkbookPath(target: string): string {
   return parts.join("/");
 }
 
-async function parseXlsx(file: File): Promise<string[][]> {
+async function parseXlsx(file: File, decodeDates = false): Promise<string[][]> {
   const zip = await JSZip.loadAsync(await file.arrayBuffer(), { checkCRC32: true });
   const workbookFile = zip.file("xl/workbook.xml");
   const relationshipsFile = zip.file("xl/_rels/workbook.xml.rels");
@@ -82,6 +82,28 @@ async function parseXlsx(file: File): Promise<string[][]> {
   }
 
   const workbook = parseXml(await workbookFile.async("text"), "workbook");
+  // Attendance day headers can be numeric Excel dates formatted as "1-Nov".
+  // Keep payroll imports unchanged; decode only in the raw attendance reader.
+  const dateStyles = new Set<number>();
+  const stylesFile = decodeDates ? zip.file("xl/styles.xml") : null;
+  if (stylesFile) {
+    const styles = parseXml(await stylesFile.async("text"), "styles");
+    const customFormats = new Map(
+      [...styles.getElementsByTagNameNS(SPREADSHEET_NS, "numFmt")].map((format) =>
+        [Number(format.getAttribute("numFmtId")), format.getAttribute("formatCode") ?? ""] as const),
+    );
+    const xfs = styles.getElementsByTagNameNS(SPREADSHEET_NS, "cellXfs")[0];
+    if (xfs) [...xfs.getElementsByTagNameNS(SPREADSHEET_NS, "xf")].forEach((xf, index) => {
+      const formatId = Number(xf.getAttribute("numFmtId"));
+      const format = (customFormats.get(formatId) ?? "").replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
+      if ((formatId >= 14 && formatId <= 17) || formatId === 22 || /[dy]/i.test(format)) {
+        dateStyles.add(index);
+      }
+    });
+  }
+  const date1904 = ["1", "true"].includes(
+    workbook.getElementsByTagNameNS(SPREADSHEET_NS, "workbookPr")[0]?.getAttribute("date1904") ?? "",
+  );
   const relationships = parseXml(await relationshipsFile.async("text"), "relationship");
   const firstSheet = workbook.getElementsByTagNameNS(SPREADSHEET_NS, "sheet")[0];
   if (!firstSheet) throw new Error("The Excel workbook does not contain a worksheet.");
@@ -135,7 +157,14 @@ async function parseXlsx(file: File): Promise<string[][]> {
           : type === "inlineStr"
             ? (cell.getElementsByTagNameNS(SPREADSHEET_NS, "is")[0]?.textContent ?? "")
             : value;
-      cells[index] = text;
+      const serial = Number(value);
+      if ((!type || type === "n") && dateStyles.has(Number(cell.getAttribute("s"))) &&
+          value !== "" && Number.isFinite(serial) && serial >= 0 && serial < 2958466) {
+        const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, serial < 60 ? 31 : 30);
+        cells[index] = new Date(epoch + Math.floor(serial) * 86400000).toISOString().slice(0, 10);
+      } else {
+        cells[index] = text;
+      }
     }
     rows.push(cells.map((cell) => cell ?? ""));
   });
@@ -184,7 +213,7 @@ export async function readRawRows(file: File): Promise<string[][]> {
   }
   const extension = file.name.split(".").pop()?.toLowerCase();
   if (extension === "csv") return parseCsv(await file.text());
-  if (extension === "xlsx") return parseXlsx(file);
+  if (extension === "xlsx") return parseXlsx(file, true);
   throw new Error("Choose an .xlsx workbook or a .csv file.");
 }
 

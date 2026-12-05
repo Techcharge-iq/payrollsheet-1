@@ -21,11 +21,50 @@ export interface MatrixDefaults {
   foreman?: string;
 }
 
-/** Returns true if a header row looks like a monthly matrix (Name of staff + day numbers 1-31). */
+function normalized(value: string): string {
+  return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+const NAME_HEADERS = ["nameofstaff", "workername", "employeename", "name", "employee", "staffname"];
+const ID_HEADERS = ["workerid", "employeeid", "empid", "databaseid", "id"];
+const MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** Read plain day numbers, printed day-month labels, or Excel date cells. */
+function dayHeader(value: string): { day: number; month?: number; year?: number } | null {
+  const text = value.trim();
+  if (/^\d{1,2}$/.test(text)) {
+    const day = Number(text);
+    return day >= 1 && day <= 31 ? { day } : null;
+  }
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/);
+  if (iso) return { day: Number(iso[3]), month: Number(iso[2]), year: Number(iso[1]) };
+  const dated = text.match(/^(\d{1,2})[-/\s]+([a-z]+)(?:[-/\s]+(\d{2}|\d{4}))?$/i);
+  if (!dated) return null;
+  const month = MONTH_NAMES.indexOf((dated[2] ?? "").toLowerCase().slice(0, 3)) + 1;
+  const day = Number(dated[1]);
+  if (!month || day < 1 || day > 31) return null;
+  if (!dated[3]) return { day, month };
+  const year = Number(dated[3]);
+  return { day, month, year: year < 100 ? 2000 + year : year };
+}
+
+function sheetMetadata(rows: string[][], labels: string[]): string {
+  const values = rows.flatMap((row) => row.flatMap((cell, index) => {
+    const match = cell.trim().match(/^([^:]+)\s*:\s*(.*)$/);
+    const label = normalized(match?.[1] ?? cell);
+    if (!labels.includes(label)) return [];
+    const value = (match?.[2] || row.slice(index + 1).find((next) => next.trim()) || "").trim();
+    return value ? [value] : [];
+  }));
+  const unique = [...new Set(values)];
+  if (unique.length > 1) throw new Error(`The sheet has conflicting ${labels[0]} values. Set an import default.`);
+  return unique[0] ?? "";
+}
+
+/** A name/ID column and at least one week of dated or numbered day columns. */
 export function isMatrixHeader(row: string[]): boolean {
-  const cells = row.map((c) => c.trim().toLowerCase());
-  if (!cells.some((c) => c === "name of staff" || c === "nameofstaff")) return false;
-  const dayCount = cells.filter((c) => /^\d{1,2}$/.test(c) && Number(c) >= 1 && Number(c) <= 31).length;
+  if (!row.some((cell) => [...NAME_HEADERS, ...ID_HEADERS].includes(normalized(cell)))) return false;
+  const dayCount = row.filter((cell) => dayHeader(cell) !== null).length;
   return dayCount >= 7; // at least one full week of day columns must be present
 }
 
@@ -46,11 +85,14 @@ export function recordsFromMatrix(
   const headerRowIndex = rawRows.findIndex(isMatrixHeader);
   if (headerRowIndex < 0) {
     throw new Error(
-      'The matrix sheet must have a header row containing "Name of staff" and day columns 1–31.',
+      'The matrix sheet must have an employee name or ID header and day columns such as 1 or 1-Nov.',
     );
   }
 
-  const headerRow = rawRows[headerRowIndex]!.map((c) => c.trim());
+  const rawHeader = rawRows[headerRowIndex];
+  if (!rawHeader) throw new Error("The matrix header is missing.");
+  const headerRow = rawHeader.map((c) => c.trim());
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Select a valid attendance month.");
   const parts = month.split("-");
   const year = Number(parts[0]);
   const monthNum = Number(parts[1]);
@@ -59,10 +101,19 @@ export function recordsFromMatrix(
   // Map column index → day number (1-based) for valid day columns within this month
   const dayCols = new Map<number, number>(); // colIdx → day
   headerRow.forEach((cell, colIdx) => {
-    const n = Number(cell);
-    if (/^\d{1,2}$/.test(cell) && n >= 1 && n <= maxDay) {
-      dayCols.set(colIdx, n);
+    const parsed = dayHeader(cell);
+    if (!parsed) return;
+    if ((parsed.month !== undefined && parsed.month !== monthNum) ||
+        (parsed.year !== undefined && parsed.year !== year)) {
+      throw new Error(`Day column "${cell}" does not match the selected month (${month}).`);
     }
+    if (parsed.day < 1 || parsed.day > maxDay) {
+      throw new Error(`Day column "${cell}" is not a valid date for ${month}.`);
+    }
+    if ([...dayCols.values()].includes(parsed.day)) {
+      throw new Error(`The matrix contains duplicate columns for day ${parsed.day}.`);
+    }
+    dayCols.set(colIdx, parsed.day);
   });
 
   if (dayCols.size === 0) {
@@ -73,12 +124,14 @@ export function recordsFromMatrix(
 
   // Find name column
   const nameColIdx = headerRow.findIndex(
-    (c) => c.toLowerCase() === "name of staff" || c.toLowerCase() === "nameofstaff",
+    (c) => NAME_HEADERS.includes(normalized(c)),
   );
-  if (nameColIdx < 0) throw new Error('Matrix header missing "Name of staff" column.');
+  const idColIdx = headerRow.findIndex((c) => ID_HEADERS.includes(normalized(c)));
 
-  const site = defaults.site?.trim() ?? "";
-  const foreman = defaults.foreman?.trim() ?? "";
+  const metadataRows = rawRows.slice(0, headerRowIndex);
+  const site = defaults.site?.trim() || sheetMetadata(metadataRows, ["project", "site"]);
+  const foreman = defaults.foreman?.trim() || sheetMetadata(metadataRows, ["foreman", "supervisor"]);
+  if (!site || !foreman) throw new Error("Site and foreman are required. Set import defaults or include Project and Foreman in the sheet header.");
 
   const records: AttendanceImportRecord[] = [];
   const seen = new Set<string>(); // `${empId}:${date}`
@@ -88,26 +141,31 @@ export function recordsFromMatrix(
 
   const dataRows = rawRows.slice(headerRowIndex + 1);
   for (let rowIdx = 0; rowIdx < dataRows.length; rowIdx++) {
-    const row = dataRows[rowIdx]!;
+    const row = dataRows[rowIdx];
+    if (!row) continue;
     const rawName = (row[nameColIdx] ?? "").trim();
-    if (!rawName) continue; // blank name row = skip
+    const identifier = (row[idColIdx] ?? "").trim();
+    if (!rawName && !identifier) continue;
 
     // Skip obvious totals/summary rows
     const lowerName = rawName.toLowerCase();
     if (lowerName === "total" || lowerName === "totals" || lowerName === "grand total") continue;
 
     // Match employee by name (case-insensitive)
-    const empMatches = employees.filter(
-      (e) => e.name.trim().toLowerCase() === lowerName,
+    const idMatches = identifier ? employees.filter((e) =>
+      [String(e.id), e.id_number?.trim()].includes(identifier)) : [];
+    const empMatches = idMatches.length ? idMatches : employees.filter(
+      (e) => Boolean(rawName && normalized(e.name) === normalized(rawName)),
     );
     const lineLabel = `Matrix row ${headerRowIndex + rowIdx + 2}`;
     if (empMatches.length === 0) {
-      throw new Error(`${lineLabel}: employee "${rawName}" does not match any known employee.`);
+      throw new Error(`${lineLabel}: employee "${identifier || rawName}" does not match any known employee. Check Worker ID or Worker Name against existing employees.`);
     }
     if (empMatches.length > 1) {
-      throw new Error(`${lineLabel}: employee name "${rawName}" matches more than one employee.`);
+      throw new Error(`${lineLabel}: employee "${identifier || rawName}" matches more than one employee. Use a unique Worker ID.`);
     }
-    const employee = empMatches[0]!;
+    const employee = empMatches[0];
+    if (!employee) continue;
 
     // Determine the first and last non-blank day to identify leading/trailing blanks
     let firstNonBlank = Infinity;
@@ -133,9 +191,10 @@ export function recordsFromMatrix(
       let status: AttendanceImportStatus;
       let workedHours = 0;
 
+      if (upper === "-" || upper === "--" || upper === "—") continue;
       if (upper === "A") {
         status = "ABSENT";
-      } else if (upper === "F") {
+      } else if (["F", "FRI", "O", "OFF"].includes(upper)) {
         status = "WEEKLY_OFF";
       } else if (upper === "H" || upper === "HD") {
         status = "HALF_DAY";
@@ -149,7 +208,7 @@ export function recordsFromMatrix(
         if (!Number.isFinite(numeric) || numeric < 0 || numeric > 24) {
           throw new Error(
             `${lineLabel}, day ${day}: cell "${raw}" is not a recognised value ` +
-            `(A, F, H, HD, L, PH, numeric hours 0-24, or blank).`,
+            `(A, F/FRI, O/OFF, H, HD, L, PH, numeric hours 0-24, or blank).`,
           );
         }
         status = numeric > 0 ? "PRESENT" : "ABSENT";

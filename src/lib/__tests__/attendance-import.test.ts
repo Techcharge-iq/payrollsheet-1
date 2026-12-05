@@ -235,4 +235,20 @@ describe("monthly matrix attendance imports", () => {
       outTime: "15:00",
     });
   });
+
+  it("detects the Worker Name and dated-column format through the actual file reader", async () => {
+    const csv = [
+      "MITC Monthly attendance",
+      "Project : Khimji Mall",
+      "Foreman: Didar Alam",
+      "S. No.,Worker Name,Trade,Worker ID,1-Nov,2-Nov,3-Nov,4-Nov,5-Nov,6-Nov,7-Nov,Total Hours",
+      "1,Sam Worker,Mason,EMP-12,11.,a,L,O,FRI,OFF,,11.",
+    ].join("\n");
+    const rows = await readAttendanceImport(csvFile(csv), employees, "2026-11");
+    expect(rows).toHaveLength(6);
+    expect(rows[0]).toMatchObject({ employeeId: 12, site: "Khimji Mall", foreman: "Didar Alam", outTime: "17:00" });
+    expect(rows.map((row) => row.status)).toEqual([
+      "PRESENT", "ABSENT", "LEAVE", "WEEKLY_OFF", "WEEKLY_OFF", "WEEKLY_OFF",
+    ]);
+  });
 });
