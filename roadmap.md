@@ -1,4 +1,5 @@
 # Fix roadmap
+- [x] Match the attendance sample download to the selected month's Worker Name/Worker ID matrix; 44 tests and browser download/re-upload reader checks passed for F/A/hours/blank/dash. No live attendance saved or payroll changed; real-account save not exercised.
 - [x] Support Worker Name/Worker ID monthly sheets, dated day headers, sheet metadata and attendance codes; 35 tests and actual browser XLSX imports for both Excel date systems passed. No attendance posted; live signed-in upload/save not verified.
 - [x] Use cumulative advances through today in payroll entry, safeguards and salary slips; exclude future issuance and reserve other batches' recoveries. Unit checks passed; no real-account payroll save was performed.
 - [x] Prepare atomic attendance-to-deployment site linking and persistent attendance/payroll ordering; isolated PostgreSQL checks passed for new assignments, transfers, backdated entries, and manual-order preservation on monthly upsert.

@@ -673,9 +673,12 @@ export function AttendanceReportTab({ employees }: Props) {
               saving.
             </p>
           </div>
-          <button type="button" onClick={downloadAttendanceImportTemplate} className={btnOutline}>
+          <Button type="button" variant="outline" onClick={() => downloadAttendanceImportTemplate(month, {
+            site: filter === "site" && site ? site : defaultSite,
+            foreman: defaultForeman,
+          })} className={btnOutline}>
             <FileSpreadsheet size={15} /> Download template
-          </button>
+          </Button>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="text-xs font-semibold text-slate-600">

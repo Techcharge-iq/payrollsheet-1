@@ -29,6 +29,37 @@ const NAME_HEADERS = ["nameofstaff", "workername", "employeename", "name", "empl
 const ID_HEADERS = ["workerid", "employeeid", "empid", "databaseid", "id"];
 const MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
+/** An illustrative monthly CSV, not attendance for a real employee. */
+export function attendanceMatrixTemplate(month: string, defaults: MatrixDefaults = {}): string {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Select a valid attendance month.");
+  const [yearText, monthText] = month.split("-");
+  const year = Number(yearText);
+  const monthNumber = Number(monthText);
+  const monthName = MONTH_NAMES[monthNumber - 1];
+  if (!monthName) throw new Error("Select a valid attendance month.");
+  const label = monthName[0]?.toUpperCase() + monthName.slice(1);
+  const days = Array.from({ length: new Date(Date.UTC(year, monthNumber, 0)).getUTCDate() }, (_, index) => index + 1);
+  let absentExample = false;
+  const sample = days.map((day) => {
+    if (day === days.length) return "-";
+    if (day === days.length - 1) return "";
+    if (new Date(Date.UTC(year, monthNumber - 1, day)).getUTCDay() === 5) return "F";
+    if (!absentExample) {
+      absentExample = true;
+      return "A";
+    }
+    return "8";
+  });
+  const rows: string[][] = [];
+  if (defaults.site?.trim()) rows.push(["Project", defaults.site.trim()]);
+  if (defaults.foreman?.trim()) rows.push(["Foreman", defaults.foreman.trim()]);
+  rows.push(
+    ["S. No.", "Worker Name", "Trade", "Worker ID", ...days.map((day) => `${day}-${label}`)],
+    ["1", "Sample Worker - replace with existing employee", "Sample Trade", "REPLACE-WORKER-ID", ...sample],
+  );
+  return rows.map((row) => row.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(",")).join("\r\n") + "\r\n";
+}
+
 /** Read plain day numbers, printed day-month labels, or Excel date cells. */
 function dayHeader(value: string): { day: number; month?: number; year?: number } | null {
   const text = value.trim();

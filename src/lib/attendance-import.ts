@@ -1,7 +1,7 @@
 import * as pdfjs from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { readPayrollImport, readRawRows, type PayrollImportRow } from "./payroll-excel";
-import { isMatrixHeader, recordsFromMatrix } from "./attendance-matrix";
+import { attendanceMatrixTemplate, isMatrixHeader, recordsFromMatrix } from "./attendance-matrix";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -314,23 +314,12 @@ export async function readAttendanceImport(
   throw new Error("Choose a text-based .pdf, .xlsx workbook, or .csv file.");
 }
 
-export function downloadAttendanceImportTemplate() {
-  const headers = [
-    "Employee ID",
-    "Date",
-    "Site",
-    "Foreman",
-    "Status",
-    "In Time",
-    "Out Time",
-    "Break Hours",
-    "Overtime Hours",
-  ];
-  const csv = `${headers.map((header) => `"${header}"`).join(",")}\r\n`;
+export function downloadAttendanceImportTemplate(month: string, defaults: AttendanceImportDefaults = {}) {
+  const csv = attendanceMatrixTemplate(month, defaults);
   const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = "attendance-import-template.csv";
+  anchor.download = `attendance-monthly-template-${month}.csv`;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }

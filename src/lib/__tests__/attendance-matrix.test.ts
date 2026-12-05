@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMatrixHeader, recordsFromMatrix } from "../attendance-matrix";
+import { attendanceMatrixTemplate, isMatrixHeader, recordsFromMatrix } from "../attendance-matrix";
 
 const employees = [
   { id: 12, name: "Md Selim", id_number: "123070139" },
@@ -52,13 +52,13 @@ describe("printed monthly attendance sheets", () => {
     ], "2026-11")).toThrow("Use a unique Worker ID");
   });
 
-  it.each(["FRI", "O", "OFF"])("imports %s as weekly off with no punches", (code) => {
+  it.each(["F", "FRI", "O", "OFF"])("imports %s as weekly off with no punches", (code) => {
     expect(recordsFromMatrix(sheet([code]), employees, "2026-11")[0]).toMatchObject({
       status: "WEEKLY_OFF", inTime: null, outTime: null,
     });
   });
 
-  it.each([["a", "ABSENT"], ["L", "LEAVE"]])("imports %s as %s", (code, status) => {
+  it.each([["A", "ABSENT"], ["a", "ABSENT"], ["L", "LEAVE"]])("imports %s as %s", (code, status) => {
     expect(recordsFromMatrix(sheet([code]), employees, "2026-11")[0]?.status).toBe(status);
   });
 
@@ -95,4 +95,14 @@ describe("printed monthly attendance sheets", () => {
     rows[2] = [];
     expect(() => recordsFromMatrix(rows, employees, "2026-11")).toThrow("Site and foreman are required");
   });
+});
+
+describe("monthly matrix sample calendar", () => {
+  it.each([["2026-11", "30-Nov"], ["2026-12", "31-Dec"], ["2028-02", "29-Feb"], ["2027-02", "28-Feb"]])(
+    "creates only valid daily columns for %s", (month, lastDay) => {
+      const csv = attendanceMatrixTemplate(month);
+      const header = csv.split("\r\n")[0] ?? "";
+      expect(header.endsWith(`"${lastDay}"`)).toBe(true);
+    },
+  );
 });

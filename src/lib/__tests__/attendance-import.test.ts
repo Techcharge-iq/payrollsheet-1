@@ -9,6 +9,7 @@ vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
 }));
 
 import { readAttendanceImport } from "../attendance-import";
+import { attendanceMatrixTemplate } from "../attendance-matrix";
 
 const employees = [
   { id: 12, name: "Sam Worker", id_number: "EMP-12" },
@@ -249,6 +250,35 @@ describe("monthly matrix attendance imports", () => {
     expect(rows[0]).toMatchObject({ employeeId: 12, site: "Khimji Mall", foreman: "Didar Alam", outTime: "17:00" });
     expect(rows.map((row) => row.status)).toEqual([
       "PRESENT", "ABSENT", "LEAVE", "WEEKLY_OFF", "WEEKLY_OFF", "WEEKLY_OFF",
+    ]);
+  });
+
+  it("round-trips the downloaded sample after replacing its identity with an existing worker", async () => {
+    const csv = attendanceMatrixTemplate("2026-11", { site: "North, Annex", foreman: 'Ali "Senior"' })
+      .replace("Sample Worker - replace with existing employee", "Sam Worker")
+      .replace("REPLACE-WORKER-ID", "EMP-12");
+    const rows = await readAttendanceImport(csvFile(csv), employees, "2026-11");
+    expect(rows).toHaveLength(28);
+    expect(rows[0]).toMatchObject({ employeeId: 12, workDate: "2026-11-01", status: "ABSENT", inTime: null, outTime: null });
+    expect(rows.find((row) => row.workDate === "2026-11-06")).toMatchObject({ status: "WEEKLY_OFF", inTime: null, outTime: null });
+    expect(rows.find((row) => row.workDate === "2026-11-02")).toMatchObject({ status: "PRESENT", inTime: "06:00", outTime: "14:00", overtimeHours: 0 });
+    expect(rows.every((row) => row.site === "North, Annex" && row.foreman === 'Ali "Senior"')).toBe(true);
+    expect(rows.some((row) => ["2026-11-29", "2026-11-30"].includes(row.workDate))).toBe(false);
+  });
+
+  it("does not assign the unedited illustrative sample to real staff", async () => {
+    await expect(readAttendanceImport(csvFile(attendanceMatrixTemplate("2026-11")), employees, "2026-11", {
+      site: "North", foreman: "Ali",
+    })).rejects.toThrow("does not match any known employee");
+  });
+
+  it("imports a full November Worker ID matrix with numeric hours, F, A and unrecorded days", async () => {
+    const header = ["S. No.", "Worker Name", "Trade", "Worker ID", ...Array.from({ length: 30 }, (_, i) => `${i + 1}-Nov`)];
+    const dayValues: Record<number, string> = { 0: "10", 1: "A", 5: "F", 28: "-", 29: "" };
+    const cells = Array.from({ length: 30 }, (_, i) => dayValues[i] ?? "");
+    const rows = await readAttendanceImport(csvFile([header.join(","), ["1", "Sam Worker", "Mason", "EMP-12", ...cells].join(",")].join("\n")), employees, "2026-11", { site: "North", foreman: "Ali" });
+    expect(rows.map((row) => [row.workDate, row.status, row.outTime])).toEqual([
+      ["2026-11-01", "PRESENT", "16:00"], ["2026-11-02", "ABSENT", null], ["2026-11-06", "WEEKLY_OFF", null],
     ]);
   });
 });
