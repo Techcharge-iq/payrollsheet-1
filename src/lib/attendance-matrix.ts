@@ -12,6 +12,7 @@
  *   blank     → no record generated (not-joined leading / left trailing / gap)
  */
 
+import type { AttendanceReviewCollector } from "./attendance-review-types";
 import type { AttendanceImportEmployee, AttendanceImportRecord, AttendanceImportStatus } from "./attendance-import";
 
 export type { AttendanceImportEmployee, AttendanceImportRecord, AttendanceImportStatus };
@@ -111,6 +112,7 @@ export function recordsFromMatrix(
   employees: AttendanceImportEmployee[],
   month: string, // YYYY-MM
   defaults: MatrixDefaults = {},
+  review?: AttendanceReviewCollector,
 ): AttendanceImportRecord[] {
   // Find the header row
   const headerRowIndex = rawRows.findIndex(isMatrixHeader);
@@ -130,27 +132,32 @@ export function recordsFromMatrix(
   const maxDay = daysInMonth(year, monthNum);
 
   // Map column index → day number (1-based) for valid day columns within this month
+  const reportSheetIssue = (message: string) => {
+    if (!review) throw new Error(message);
+    review.issues.push({ rowNumber: headerRowIndex + 1, kind: "sheet", message });
+  };
   const dayCols = new Map<number, number>(); // colIdx → day
   headerRow.forEach((cell, colIdx) => {
     const parsed = dayHeader(cell);
     if (!parsed) return;
     if ((parsed.month !== undefined && parsed.month !== monthNum) ||
         (parsed.year !== undefined && parsed.year !== year)) {
-      throw new Error(`Day column "${cell}" does not match the selected month (${month}).`);
+      reportSheetIssue(`Day column "${cell}" does not match the selected month (${month}).`);
+      return;
     }
     if (parsed.day < 1 || parsed.day > maxDay) {
-      throw new Error(`Day column "${cell}" is not a valid date for ${month}.`);
+      reportSheetIssue(`Day column "${cell}" is not a valid date for ${month}.`);
+      return;
     }
     if ([...dayCols.values()].includes(parsed.day)) {
-      throw new Error(`The matrix contains duplicate columns for day ${parsed.day}.`);
+      reportSheetIssue(`The matrix contains duplicate columns for day ${parsed.day}.`);
+      return;
     }
     dayCols.set(colIdx, parsed.day);
   });
 
   if (dayCols.size === 0) {
-    throw new Error(
-      `The matrix header has no valid day columns for ${month} (expected 1–${maxDay}).`,
-    );
+    reportSheetIssue(`The matrix header has no valid day columns for ${month} (expected 1–${maxDay}).`);
   }
 
   // Find name column
@@ -160,9 +167,13 @@ export function recordsFromMatrix(
   const idColIdx = headerRow.findIndex((c) => ID_HEADERS.includes(normalized(c)));
 
   const metadataRows = rawRows.slice(0, headerRowIndex);
-  const site = defaults.site?.trim() || sheetMetadata(metadataRows, ["project", "site"]);
-  const foreman = defaults.foreman?.trim() || sheetMetadata(metadataRows, ["foreman", "supervisor"]);
-  if (!site || !foreman) throw new Error("Site and foreman are required. Set import defaults or include Project and Foreman in the sheet header.");
+  const metadata = (labels: string[]) => {
+    try { return sheetMetadata(metadataRows, labels); }
+    catch (error) { reportSheetIssue(error instanceof Error ? error.message : "Invalid sheet metadata."); return ""; }
+  };
+  const site = defaults.site?.trim() || metadata(["project", "site"]);
+  const foreman = defaults.foreman?.trim() || metadata(["foreman", "supervisor"]);
+  if (!site || !foreman) reportSheetIssue("Site and foreman are required. Set import defaults or include Project and Foreman in the sheet header.");
 
   const records: AttendanceImportRecord[] = [];
   const seen = new Set<string>(); // `${empId}:${date}`
@@ -172,8 +183,10 @@ export function recordsFromMatrix(
 
   const dataRows = rawRows.slice(headerRowIndex + 1);
   for (let rowIdx = 0; rowIdx < dataRows.length; rowIdx++) {
-    const row = dataRows[rowIdx];
-    if (!row) continue;
+    const sourceRow = dataRows[rowIdx];
+    if (!sourceRow) continue;
+    const rowNumber = headerRowIndex + rowIdx + 2;
+    const row = sourceRow.map((cell, index) => review?.choices.cells[`${rowNumber}:${index}`] ?? cell);
     const rawName = (row[nameColIdx] ?? "").trim();
     const identifier = (row[idColIdx] ?? "").trim();
     if (!rawName && !identifier) continue;
@@ -188,15 +201,19 @@ export function recordsFromMatrix(
     const empMatches = idMatches.length ? idMatches : employees.filter(
       (e) => Boolean(rawName && normalized(e.name) === normalized(rawName)),
     );
-    const lineLabel = `Matrix row ${headerRowIndex + rowIdx + 2}`;
-    if (empMatches.length === 0) {
-      throw new Error(`${lineLabel}: employee "${identifier || rawName}" does not match any known employee. Check Worker ID or Worker Name against existing employees.`);
+    const lineLabel = `Matrix row ${rowNumber}`;
+    const selectedId = review?.choices.matches[rowNumber];
+    const matches = selectedId !== undefined ? employees.filter((employee) => employee.id === selectedId) : empMatches;
+    const employee = matches.length === 1 ? matches[0] : undefined;
+    review?.rows.push({ rowNumber, name: rawName, identifier, trade: row[headerRow.findIndex((cell) => normalized(cell) === "trade")] ?? "", ...(employee ? { employeeId: employee.id } : {}) });
+    if (review?.choices.skippedRows.includes(rowNumber)) continue;
+    if (!employee) {
+      const message = matches.length > 1
+        ? `${lineLabel}: employee "${identifier || rawName}" matches more than one employee. Use a unique Worker ID.`
+        : `${lineLabel}: employee "${identifier || rawName}" does not match any known employee. Check Worker ID or Worker Name against existing employees.`;
+      if (!review) throw new Error(message);
+      review.issues.push({ rowNumber, kind: "employee", message });
     }
-    if (empMatches.length > 1) {
-      throw new Error(`${lineLabel}: employee "${identifier || rawName}" matches more than one employee. Use a unique Worker ID.`);
-    }
-    const employee = empMatches[0];
-    if (!employee) continue;
 
     // Determine the first and last non-blank day to identify leading/trailing blanks
     let firstNonBlank = Infinity;
@@ -237,10 +254,10 @@ export function recordsFromMatrix(
       } else {
         const numeric = Number(raw);
         if (!Number.isFinite(numeric) || numeric < 0 || numeric > 24) {
-          throw new Error(
-            `${lineLabel}, day ${day}: cell "${raw}" is not a recognised value ` +
-            `(A, F/FRI, O/OFF, H, HD, L, PH, numeric hours 0-24, or blank).`,
-          );
+          const message = `${lineLabel}, day ${day}: cell "${raw}" is not a recognised value (A, F/FRI, O/OFF, H, HD, L, PH, numeric hours 0-24, or blank).`;
+          if (!review) throw new Error(message);
+          review.issues.push({ rowNumber, kind: "data", message, columnIndex: colIdx, value: raw });
+          continue;
         }
         status = numeric > 0 ? "PRESENT" : "ABSENT";
         workedHours = numeric;
@@ -248,8 +265,14 @@ export function recordsFromMatrix(
 
       const paddedDay = String(day).padStart(2, "0");
       const workDate = `${month}-${paddedDay}`;
+      if (!employee) continue;
       const key = `${employee.id}:${workDate}`;
-      if (seen.has(key)) continue; // duplicate day column — skip
+      if (seen.has(key)) {
+        const message = `${lineLabel}: this employee has more than one entry for ${workDate}. Rematch or skip the duplicate row.`;
+        if (!review) throw new Error(message);
+        review.issues.push({ rowNumber, kind: "data", message });
+        continue;
+      }
       seen.add(key);
 
       let inTime: string | null = null;
@@ -275,7 +298,7 @@ export function recordsFromMatrix(
     }
   }
 
-  if (records.length === 0) {
+  if (records.length === 0 && !review) {
     throw new Error(
       "The matrix sheet contained no attendance records. " +
       "Check that employee names match and day columns contain values.",

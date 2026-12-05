@@ -2,6 +2,7 @@ import * as pdfjs from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { readPayrollImport, readRawRows, type PayrollImportRow } from "./payroll-excel";
 import { attendanceMatrixTemplate, isMatrixHeader, recordsFromMatrix } from "./attendance-matrix";
+import type { AttendanceReviewChoices, AttendanceReviewIssue, AttendanceReviewRow } from "./attendance-review-types";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -60,7 +61,9 @@ function parsePdfLines(lines: string[]): PayrollImportRow[] {
     );
   }
 
-  const headers = rows[headerIndex]!.cells.map(normalized);
+  const header = rows[headerIndex];
+  if (!header) throw new Error("The PDF attendance header is missing.");
+  const headers = header.cells.map(normalized);
   return rows.slice(headerIndex + 1).flatMap(({ rowNumber, cells }) => {
     if (!cells.some(Boolean)) return [];
     return [
@@ -179,17 +182,18 @@ function employeeForRow(
 ) {
   const identifier = column(values, "employeeid", "empid", "id", "databaseid");
   const name = column(values, "employee", "employeename", "name");
-  const matches = employees.filter((employee) => {
-    if (identifier && [String(employee.id), employee.id_number ?? ""].includes(identifier))
-      return true;
-    return Boolean(name && employee.name.trim().toLowerCase() === name.toLowerCase());
-  });
+  const idMatches = identifier ? employees.filter((employee) =>
+    [String(employee.id), employee.id_number ?? ""].includes(identifier)) : [];
+  const matches = idMatches.length ? idMatches : employees.filter((employee) =>
+    Boolean(name && normalized(employee.name) === normalized(name)));
   if (matches.length !== 1) {
     throw new Error(
       `Row ${rowNumber}: employee ${identifier || name ? `"${identifier || name}"` : "is missing"} does not match exactly one employee.`,
     );
   }
-  return matches[0]!;
+  const employee = matches[0];
+  if (!employee) throw new Error(`Row ${rowNumber}: employee is missing.`);
+  return employee;
 }
 
 // ---------------------------------------------------------------------------
@@ -281,6 +285,83 @@ function recordsFromRows(
   });
 }
 
+export type AttendanceReviewSource =
+  | { format: "matrix"; grid: string[][] }
+  | { format: "rows"; rows: PayrollImportRow[] };
+
+export interface AttendanceReviewResult {
+  records: AttendanceImportRecord[];
+  issues: AttendanceReviewIssue[];
+  rows: AttendanceReviewRow[];
+}
+
+export function reviewAttendanceImport(
+  source: AttendanceReviewSource,
+  employees: AttendanceImportEmployee[],
+  month: string,
+  defaults: AttendanceImportDefaults = {},
+  choices: AttendanceReviewChoices = { matches: {}, skippedRows: [], cells: {} },
+): AttendanceReviewResult {
+  const result: AttendanceReviewResult = { records: [], issues: [], rows: [] };
+  if (source.format === "matrix") {
+    try {
+      result.records = recordsFromMatrix(source.grid, employees, month, defaults, { ...result, choices });
+    } catch (error) {
+      result.issues.push({ rowNumber: 0, kind: "sheet", message: error instanceof Error ? error.message : "Could not read the sheet." });
+    }
+    return result;
+  }
+  const seen = new Set<string>();
+  for (const { rowNumber, values } of source.rows) {
+    const selectedId = choices.matches[rowNumber];
+    let employee: AttendanceImportEmployee | undefined;
+    let employeeError = "";
+    try {
+      employee = selectedId === undefined ? employeeForRow(values, employees, rowNumber) : employees.find((item) => item.id === selectedId);
+      if (!employee) employeeError = `Row ${rowNumber}: select an existing employee.`;
+    } catch (error) { employeeError = error instanceof Error ? error.message : "Select an employee."; }
+    result.rows.push({ rowNumber, name: column(values, "employee", "employeename", "name"), identifier: column(values, "employeeid", "empid", "id", "databaseid"), trade: column(values, "trade"), ...(employee ? { employeeId: employee.id } : {}) });
+    if (choices.skippedRows.includes(rowNumber)) continue;
+    if (employeeError) result.issues.push({ rowNumber, kind: "employee", message: employeeError });
+    const rowIssues: string[] = [];
+    const check = (validate: () => unknown) => {
+      try { validate(); } catch (error) { rowIssues.push(error instanceof Error ? error.message : "Invalid row."); }
+    };
+    check(() => parseDate(column(values, "date", "workdate"), month, rowNumber));
+    check(() => parseStatus(column(values, "status", "attendance"), rowNumber));
+    check(() => parseHours(column(values, "hours", "regularhours", "regular"), "hours", rowNumber));
+    check(() => parseHours(column(values, "breakhours", "break"), "break hours", rowNumber));
+    check(() => parseHours(column(values, "overtimehours", "overtime", "ot"), "overtime hours", rowNumber));
+    check(() => parseTime(column(values, "intime", "checkin", "in"), "in time", rowNumber));
+    check(() => parseTime(column(values, "outtime", "checkout", "out"), "out time", rowNumber));
+    if (!(column(values, "site", "project") || defaults.site?.trim()) || !(column(values, "foreman", "supervisor") || defaults.foreman?.trim())) {
+      rowIssues.push(`Row ${rowNumber}: site and foreman are required.`);
+    }
+    result.issues.push(...rowIssues.map((message): AttendanceReviewIssue => ({ rowNumber, kind: "data", message })));
+    if (!employee || rowIssues.length) continue;
+    try {
+      const records = recordsFromRows([{ rowNumber, values: { ...values, employeeid: String(employee.id), employee: employee.name } }], [employee], month, defaults);
+      for (const record of records) {
+        const key = `${record.employeeId}:${record.workDate}`;
+        if (seen.has(key)) result.issues.push({ rowNumber, kind: "data", message: `Row ${rowNumber}: this employee has more than one entry for ${record.workDate}. Rematch or skip the duplicate row.` });
+        else { seen.add(key); result.records.push(record); }
+      }
+    } catch (error) { result.issues.push({ rowNumber, kind: "data", message: error instanceof Error ? error.message : "Invalid attendance row." }); }
+  }
+  return result;
+}
+
+export async function readAttendanceReviewSource(file: File): Promise<AttendanceReviewSource> {
+  if (file.size > MAX_IMPORT_SIZE) throw new Error("The file is larger than 10 MB. Please split it into smaller files.");
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  if (extension === "pdf") return { format: "rows", rows: await readPdfImport(file) };
+  if (extension === "xlsx" || extension === "csv") {
+    const grid = await readRawRows(file);
+    return grid.some(isMatrixHeader) ? { format: "matrix", grid } : { format: "rows", rows: await readPayrollImport(file) };
+  }
+  throw new Error("Choose a text-based .pdf, .xlsx workbook, or .csv file.");
+}
+
 export async function readAttendanceImport(
   file: File,
   employees: AttendanceImportEmployee[],
@@ -292,26 +373,8 @@ export async function readAttendanceImport(
   }
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Select a valid attendance month.");
 
-  const extension = file.name.split(".").pop()?.toLowerCase();
-
-  if (extension === "pdf") {
-    const rows = await readPdfImport(file);
-    return recordsFromRows(rows, employees, month, defaults);
-  }
-
-  if (extension === "xlsx" || extension === "csv") {
-    // Read the raw 2-D grid so we can detect the format before normalising headers.
-    const rawRows = await readRawRows(file);
-    if (rawRows.some(isMatrixHeader)) {
-      // Monthly matrix sheet (Name of staff | 1 | 2 | ... | 31)
-      return recordsFromMatrix(rawRows, employees, month, defaults);
-    }
-    // Standard row-based template (Employee ID | Date | Site | Foreman | ...)
-    const rows = await readPayrollImport(file);
-    return recordsFromRows(rows, employees, month, defaults);
-  }
-
-  throw new Error("Choose a text-based .pdf, .xlsx workbook, or .csv file.");
+  const source = await readAttendanceReviewSource(file);
+  return source.format === "matrix" ? recordsFromMatrix(source.grid, employees, month, defaults) : recordsFromRows(source.rows, employees, month, defaults);
 }
 
 export function downloadAttendanceImportTemplate(month: string, defaults: AttendanceImportDefaults = {}) {

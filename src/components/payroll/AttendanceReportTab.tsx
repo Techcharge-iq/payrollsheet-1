@@ -18,7 +18,8 @@ import { currentPayrollMonth, fmt, monthLabel, payrollMonthOptions, toNum } from
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   downloadAttendanceImportTemplate,
-  readAttendanceImport,
+  readAttendanceReviewSource,
+  type AttendanceReviewSource,
   type AttendanceImportRecord,
 } from "@/lib/attendance-import";
 import { downloadAttendanceReport } from "@/lib/attendance-report-pdf";
@@ -28,6 +29,7 @@ import { printAttendanceMatrix } from "@/lib/attendance-print";
 import { exportAnnexureAPDF } from "@/lib/pdf/generateAnnexureA";
 import { btnGold, btnOutline, card, select } from "./ui";
 import { Button } from "@/components/ui/button";
+import { AttendanceImportReviewDialog } from "./AttendanceImportReviewDialog";
 
 interface Props {
   employees: Employee[];
@@ -300,6 +302,8 @@ export function AttendanceReportTab({ employees }: Props) {
   const [defaultSite, setDefaultSite] = useState("");
   const [defaultForeman, setDefaultForeman] = useState("");
   const [importRows, setImportRows] = useState<AttendanceImportRecord[]>([]);
+  const [reviewSource, setReviewSource] = useState<AttendanceReviewSource | null>(null);
+  const [reviewDefaults, setReviewDefaults] = useState({ site: "", foreman: "" });
   const [importError, setImportError] = useState("");
   const [isImporting, setIsImporting] = useState(false);
   const [isSavingImport, setIsSavingImport] = useState(false);
@@ -436,13 +440,14 @@ export function AttendanceReportTab({ employees }: Props) {
     if (!file) return;
     setImportError("");
     setImportRows([]);
+    setReviewSource(null);
     setIsImporting(true);
     try {
-      const rows = await readAttendanceImport(file, employees, month, {
-        site: filter === "site" ? site : defaultSite,
+      setReviewDefaults({
+        site: filter === "site" && site ? site : defaultSite,
         foreman: defaultForeman,
       });
-      setImportRows(rows);
+      setReviewSource(await readAttendanceReviewSource(file));
     } catch (caughtError) {
       setImportError(
         caughtError instanceof Error ? caughtError.message : "Could not read the attendance file.",
@@ -504,6 +509,11 @@ export function AttendanceReportTab({ employees }: Props) {
 
   return (
     <section className="attendance-report-print space-y-4">
+      {reviewSource && <AttendanceImportReviewDialog source={reviewSource} employees={employees} month={month} defaults={reviewDefaults} onClose={() => setReviewSource(null)} onApply={(records) => {
+        setImportRows(records);
+        setImportError("");
+        setReviewSource(null);
+      }} />}
       <header className={card + " no-print flex items-center gap-3 p-4"}>
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-navy-soft text-navy">
           <CalendarDays size={20} />
@@ -649,6 +659,7 @@ export function AttendanceReportTab({ employees }: Props) {
               onChange={(event) => {
                 setMonth(event.target.value);
                 setImportRows([]);
+                setReviewSource(null);
                 setImportError("");
                 setSite("");
               }}

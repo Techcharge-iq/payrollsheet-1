@@ -1,4 +1,5 @@
 # Project rules
+- Attendance import review keeps choices in popup state only, revalidates the whole sheet before preview, and blocks unresolved issues or duplicate employee-days; no employee creation or attendance writes occur during review.
 - Generate attendance sample CSVs through attendance-matrix.ts for the selected month; use an explicitly replaceable sample identity so example hours cannot silently become real staff attendance.
 - Monthly matrix imports resolve unique existing employee IDs before punctuation-normalized names, validate dated columns against the selected month, and use sheet metadata only when defaults are empty; ambiguous identities must fail rather than create employees.
 - Attendance saves link dated site deployments atomically through the external attendance trigger; preserve future deployments and existing attendance allocations, so backdated entry never rewrites current site history.
