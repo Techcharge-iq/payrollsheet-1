@@ -511,7 +511,8 @@ test.describe("responsive application navigation and dialogs", () => {
         .evaluate((element) => getComputedStyle(element).zIndex);
       const dialogZIndex = await dialog.evaluate((element) => getComputedStyle(element).zIndex);
       expect(Number(dialogZIndex)).toBeGreaterThan(Number(menuZIndex));
-      expect(backend.reads.get("payroll_batches")).toBe(2);
+      expect(backend.reads.get("payroll_batches")).toBe(1);
+      expect(backend.state.payroll_batches).toHaveLength(0);
     });
   }
 });
