@@ -1,4 +1,6 @@
-const AUTH_CALLBACK_ORIGIN = "https://payroll.mitcoman.com";
+import { SERVER_FUNCTION_ORIGIN } from "./payroll-build-config";
+
+const AUTH_CALLBACK_ORIGIN = SERVER_FUNCTION_ORIGIN.origin;
 const AUTH_CALLBACK_PATH = "/auth/callback";
 
 export function getNativeAuthCallbackCode(rawUrl: string): string | null {

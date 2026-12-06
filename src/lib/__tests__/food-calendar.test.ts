@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { calendarSiteFood, monthlyCalendarFood, type FoodDeployment } from "../food-calendar";
+import {
+  calendarSiteFood,
+  calendarSiteFoodDays,
+  monthlyCalendarFood,
+  type FoodDeployment,
+} from "../food-calendar";
 import { assertPayrollDeductionLimits } from "../payroll-deduction-guard";
 import type { PayrollBatch } from "../payroll";
 
@@ -30,6 +35,15 @@ describe("calendar-day food at 1 OMR", () => {
     ];
     expect(calendarSiteFood("2026-10", "A", [], deployments, 30)).toBe(15);
     expect(calendarSiteFood("2026-10", "B", [], deployments, 30)).toBe(16);
+  });
+  it("excludes pre-joining and post-demobilization days around dated attendance", () => {
+    const deployments: FoodDeployment[] = [
+      { employee_id: 144, site: "A", effective_from: "2026-10-10", effective_to: "2026-10-20" },
+    ];
+    const entries = [{ site: "A", work_date: "2026-10-15", status: "PRESENT" }];
+    expect(calendarSiteFoodDays("2026-10", "A", entries, deployments, 30)).toEqual(
+      Array.from({ length: 11 }, (_, i) => `2026-10-${String(i + 10).padStart(2, "0")}`),
+    );
   });
   it("counts a date once even with duplicate attendance", () => {
     const entries = [{ site: "A", work_date: "2026-10-01" }, { site: "A", work_date: "2026-10-01" }];

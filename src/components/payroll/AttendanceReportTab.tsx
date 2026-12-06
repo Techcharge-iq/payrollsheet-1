@@ -514,11 +514,11 @@ export function AttendanceReportTab({ employees }: Props) {
         setImportError("");
         setReviewSource(null);
       }} />}
-      <header className={card + " no-print flex items-center gap-3 p-4"}>
+      <header className={card + " no-print flex flex-wrap items-center gap-3 p-4"}>
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-navy-soft text-navy">
           <CalendarDays size={20} />
         </div>
-        <div>
+        <div className="min-w-0 flex-1">
           <h2 className="font-display text-lg font-extrabold text-navy">Attendance report</h2>
           <p className="text-xs text-muted-foreground">
             Review monthly hours by employee or work site.

@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { db } from "@/integrations/supabase/external-client";
+import { AUTH_CALLBACK_URL } from "@/lib/payroll-build-config";
 
 export function LoginPage({ authNotice = "" }: { authNotice?: string }) {
   const [email, setEmail] = useState("");
@@ -36,7 +37,7 @@ export function LoginPage({ authNotice = "" }: { authNotice?: string }) {
     setResetNotice("");
     try {
       const { error } = await db.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: "https://payroll.mitcoman.com/auth/callback",
+        redirectTo: AUTH_CALLBACK_URL,
       });
       if (error) throw error;
       setResetNotice("If the account exists, a secure reset link has been sent.");

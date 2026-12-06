@@ -54,16 +54,39 @@ npm run dev
 `.output/server`, but a Capacitor app should package only `.output/public` and must not run or ship
 the Nitro server; the existing browser build remains `npm run build`.
 
-Native TanStack server-function calls are restricted to
-`https://payroll.mitcoman.com/_serverFn/`, preserve bearer authorization, and omit cookies. The
-server source allows only the Android and iOS Capacitor WebView origins. That server policy must be
-deployed and verified in staging before creating native platform projects or enabling mobile use.
+Native TanStack server-function calls use a build-time fixed HTTPS origin, preserve bearer
+authorization, and omit cookies. Production builds are pinned to
+`https://payroll.mitcoman.com`; staging builds require explicit server-function and separate
+Supabase project values. No runtime setting or URL can change these destinations.
 Native authentication uses the Keychain/Keystore-backed storage plugin; browser Supabase storage
 is unchanged, and the PWA service worker is not registered in native builds.
 
 The app-link association files and platform projects are not yet configured. Do not treat the
 callback handler or static build as proof of device-level deep-link, secure-storage, or hosted
 server behavior.
+
+Build the production browser and mobile-static bundles with:
+
+```powershell
+npm run build
+npm run build:mobile
+```
+
+For staging, set the staging server-function origin and the staging Supabase project's HTTPS URL
+and publishable anon key before running either build. The staging mode fails closed if any value is
+missing, malformed, points at production, or supplies a non-publishable Supabase key:
+
+```powershell
+$env:PAYROLL_STAGING_SERVER_FUNCTION_ORIGIN = "https://payroll-staging.example.com"
+$env:PAYROLL_STAGING_SUPABASE_URL = "https://your-staging-project.supabase.co"
+$env:PAYROLL_STAGING_SUPABASE_ANON_KEY = "<staging publishable anon key>"
+npm run build:staging
+npm run build:mobile:staging
+```
+
+Configure `EXTERNAL_SUPABASE_SERVICE_ROLE_KEY` only as a server-side staging secret on the staging
+server. Never pass it to the build or place it in a `VITE_*` variable. These commands only create
+local bundles; they do not deploy either environment.
 
 ## Supabase sign-in and payroll roles
 

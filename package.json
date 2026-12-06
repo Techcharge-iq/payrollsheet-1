@@ -7,6 +7,8 @@
     "dev": "vite dev",
     "build": "vite build",
     "build:mobile": "vite build --config vite.mobile.config.ts",
+    "build:staging": "vite build --mode staging",
+    "build:mobile:staging": "vite build --mode staging --config vite.mobile.config.ts",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "lint": "eslint .",

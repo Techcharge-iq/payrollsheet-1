@@ -29,14 +29,20 @@ export function calendarSiteFoodDays(month: string, site: string, entries: SiteE
     .sort((a, b) => a.work_date.localeCompare(b.work_date) || a.site.localeCompare(b.site));
   // Legacy manual payroll without attendance/deployment is still subject to the monthly cap.
   if (!dated.length && !deployments.length) return all;
+  const monthEnd = all.at(-1);
+  const starts = [...deployments.map((row) => row.effective_from), ...(dated[0] ? [dated[0].work_date] : [])];
+  const ends = [...deployments.flatMap((row) => row.effective_to ? [row.effective_to] : []), ...(dated.length ? [dated.at(-1)!.work_date] : [])];
+  const employmentStart = starts.sort()[0];
+  const employmentEnd = deployments.some((row) => !row.effective_to)
+    ? monthEnd
+    : ends.sort().at(-1);
   const days: string[] = [];
   for (let day = 1; day <= monthly; day++) {
     const date = `${month}-${String(day).padStart(2, "0")}`;
+    if ((employmentStart && date < employmentStart) || (employmentEnd && date > employmentEnd)) continue;
     const deployment = deployments.filter((row) => row.effective_from <= date && (!row.effective_to || row.effective_to >= date))
       .sort((a, b) => b.effective_from.localeCompare(a.effective_from) || a.site.localeCompare(b.site))[0];
     const recorded = dated.find((entry) => entry.work_date === date);
-    // Days left as "--" (no attendance, e.g. before joining) are not charged.
-    if (dated.length && !recorded) continue;
     const previous = dated.filter((entry) => entry.work_date <= date).at(-1);
     const assignedSite = deployment?.site ?? recorded?.site ?? previous?.site ?? dated[0]?.site;
     if (assignedSite && sameSite(assignedSite, site)) days.push(date);

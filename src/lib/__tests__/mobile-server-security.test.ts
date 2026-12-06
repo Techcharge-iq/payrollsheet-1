@@ -112,6 +112,28 @@ describe("native server-function transport security", () => {
     await expect(streamed.request.text()).rejects.toThrow("request body is too large");
     expect(streamed.bodyExceeded()).toBe(true);
 
+    const abortController = new AbortController();
+    const original = new Request("https://payroll.mitcoman.com/_serverFn/save?data=1", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer session-token",
+        "Content-Type": "application/json",
+        "x-request-trace": "trace-1",
+      },
+      body: '{"value":1}',
+      signal: abortController.signal,
+    });
+    const guardedOriginal = guardServerFunctionRequest(original);
+    if ("response" in guardedOriginal) throw new Error("Expected a guarded request.");
+    expect(guardedOriginal.request.url).toBe(original.url);
+    expect(guardedOriginal.request.method).toBe("POST");
+    expect(guardedOriginal.request.headers.get("Authorization")).toBe("Bearer session-token");
+    expect(guardedOriginal.request.headers.get("x-request-trace")).toBe("trace-1");
+    expect(original.body?.locked).toBe(true);
+    expect(await guardedOriginal.request.text()).toBe('{"value":1}');
+    abortController.abort(new Error("client cancelled"));
+    expect(guardedOriginal.request.signal.aborted).toBe(true);
+
     const atLimit = guardServerFunctionRequest(
       new Request("https://payroll.mitcoman.com/_serverFn/save", {
         method: "POST",

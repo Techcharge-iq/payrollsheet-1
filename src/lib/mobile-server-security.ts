@@ -94,6 +94,22 @@ export function addMobileCorsHeaders(request: Request, response: Response): Resp
 export type GuardedServerFunctionRequest =
   { request: Request; bodyExceeded: () => boolean } | { response: Response };
 
+function snapshotRequestInit(request: Request): Omit<RequestInit, "body"> {
+  return {
+    method: request.method,
+    headers: new Headers(request.headers),
+    signal: request.signal,
+    cache: request.cache,
+    credentials: request.credentials,
+    integrity: request.integrity,
+    keepalive: request.keepalive,
+    mode: request.mode,
+    redirect: request.redirect,
+    referrer: request.referrer,
+    referrerPolicy: request.referrerPolicy,
+  };
+}
+
 export function guardServerFunctionRequest(
   request: Request,
   maxBytes = SERVER_FUNCTION_BODY_LIMIT,
@@ -115,6 +131,8 @@ export function guardServerFunctionRequest(
 
   if (!request.body) return { request, bodyExceeded: () => false };
 
+  const requestUrl = request.url;
+  const requestInit = snapshotRequestInit(request);
   const reader = request.body.getReader();
   let bytesRead = 0;
   let exceeded = false;
@@ -143,10 +161,14 @@ export function guardServerFunctionRequest(
       return reader.cancel(reason);
     },
   });
-  const init: RequestInit & { duplex: "half" } = { body: limitedBody, duplex: "half" };
 
+  const init: RequestInit & { duplex: "half" } = {
+    ...requestInit,
+    body: limitedBody,
+    duplex: "half",
+  };
   return {
-    request: new Request(request, init),
+    request: new Request(requestUrl, init),
     bodyExceeded: () => exceeded,
   };
 }

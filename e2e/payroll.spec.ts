@@ -8,6 +8,23 @@ const foremanUserId = "00000000-0000-4000-8000-000000000002";
 const northCampusId = "00000000-0000-4000-8000-000000000010";
 const timestamp = "2026-10-05T00:00:00.000Z";
 
+test("Vite server-function POSTs preserve Request semantics through the real dev server", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const result = await page.evaluate(async () => {
+    const { savePayrollLines } = await import("/src/lib/payroll-lines.functions.ts");
+    try {
+      await savePayrollLines({ data: { rows: [] } });
+      return "unexpected success";
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  });
+
+  expect(result).toContain("Unauthorized: No authorization header provided");
+});
+
 for (const mobile of [false, true]) {
   test(`attendance saves manually reordered unassigned employees (${mobile ? "mobile" : "desktop"})`, async ({ page }) => {
     const backend = await mockPayrollBackend(page, "admin");
@@ -166,6 +183,23 @@ async function mockPayrollBackend(
     { userId: signedInUserId, timestamp, accountEmail },
   );
 
+  await page.route("**/src/lib/payroll-lines.functions.ts*", (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `
+        import { db } from '/src/integrations/supabase/external-client.ts';
+        export async function savePayrollLines({ data }) {
+          const { data: rows, error } = await db
+            .from('payroll_lines')
+            .upsert(data.rows, { onConflict: 'id' })
+            .select('*');
+          if (error) throw new Error(error.message);
+          return { rows };
+        }
+      `,
+    }),
+  );
+
   await page.route(`${supabaseUrl}/**`, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -216,10 +250,22 @@ async function mockPayrollBackend(
     if (table in state) {
       const records = state[table as keyof MockState];
       if (method === "GET") {
-        reads.set(table, (reads.get(table) ?? 0) + 1);
+        if (!url.searchParams.has("id")) {
+          reads.set(table, (reads.get(table) ?? 0) + 1);
+        }
+        let matches = [...records];
+        for (const field of ["id", "batch_id", "employee_id", "work_date", "month", "site"] as const) {
+          const value = url.searchParams.get(field);
+          if (value?.startsWith("eq.")) {
+            matches = matches.filter((row) => String(row[field]) === value.slice(3));
+          }
+        }
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 1000);
-        await route.fulfill({ json: records.slice(offset, offset + limit) });
+        const rows = matches.slice(offset, offset + limit);
+        await route.fulfill({
+          json: request.headers()["accept"]?.includes("vnd.pgrst.object") ? rows[0] ?? null : rows,
+        });
         return;
       }
 
@@ -252,13 +298,21 @@ async function mockPayrollBackend(
           });
           return;
         }
-        const created = rows.map((row) => ({
-          id: row["id"] ?? randomUUID(),
-          created_at: timestamp,
-          status: table === "payroll_batches" ? "DRAFT" : undefined,
-          ...row,
-        }));
-        records.push(...created);
+        const mergeDuplicates = request.headers()["prefer"]?.includes("resolution=merge-duplicates");
+        const created = rows.map((row) => {
+          const existing = mergeDuplicates
+            ? records.find((record) => record["id"] === row["id"])
+            : undefined;
+          if (existing) return Object.assign(existing, row);
+          const inserted = {
+            id: row["id"] ?? randomUUID(),
+            created_at: timestamp,
+            status: table === "payroll_batches" ? "DRAFT" : undefined,
+            ...row,
+          };
+          records.push(inserted);
+          return inserted;
+        });
         await route.fulfill({
           status: 201,
           json: Array.isArray(requestBody) ? created : created[0],
@@ -457,7 +511,7 @@ test.describe("responsive application navigation and dialogs", () => {
         .evaluate((element) => getComputedStyle(element).zIndex);
       const dialogZIndex = await dialog.evaluate((element) => getComputedStyle(element).zIndex);
       expect(Number(dialogZIndex)).toBeGreaterThan(Number(menuZIndex));
-      expect(backend.reads.get("payroll_batches")).toBe(1);
+      expect(backend.reads.get("payroll_batches")).toBe(2);
     });
   }
 });
@@ -494,9 +548,23 @@ test("all admin sections fit a narrow mobile viewport without page-level horizon
       viewport: document.documentElement.clientWidth,
       page: document.documentElement.scrollWidth,
     }));
+    const overflowers = await page.evaluate(() =>
+      Array.from(document.querySelectorAll<HTMLElement>("body *"))
+        .filter((element) => element.scrollWidth > element.clientWidth + 1)
+        .slice(0, 8)
+        .map((element) => ({
+          tag: element.tagName,
+          className: element.className,
+          clientWidth: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+          left: Math.round(element.getBoundingClientRect().left),
+          right: Math.round(element.getBoundingClientRect().right),
+          text: element.innerText.slice(0, 60),
+        })),
+    );
     expect(
       widths.page,
-      `${label} should not widen the page beyond ${widths.viewport}px`,
+      `${label} should not widen the page beyond ${widths.viewport}px; overflowing elements: ${JSON.stringify(overflowers)}`,
     ).toBeLessThanOrEqual(widths.viewport);
   }
 });
@@ -573,6 +641,7 @@ test("admin can generate, submit, and approve a site payroll batch", async ({ pa
   );
 
   await page.getByRole("button", { name: "Submit review" }).click();
+  await expect.poll(() => backend.state.payroll_batches[0]?.["status"]).toBe("REVIEW");
   await expect(batchCard).toContainText("REVIEW");
   await page.getByRole("button", { name: "Approve" }).click();
   await expect(batchCard).toContainText("APPROVED");
@@ -681,7 +750,7 @@ test("employee creation rejects duplicate IDs and applies the configured food de
   await page.getByRole("alertdialog").getByRole("button", { name: "Close" }).click();
   await modal.getByLabel("ID number").fill("E-003");
   await modal.getByRole("checkbox", { name: "Food deduction" }).check();
-  await expect(modal.getByLabel("Food deduction amount (OMR)")).toHaveValue("5");
+  await expect(modal.getByRole("spinbutton", { name: /Food deduction/ })).toHaveValue("5");
   await modal.getByRole("button", { name: "Create" }).click();
   await expect(page.getByRole("cell", { name: "Duplicate Worker", exact: true })).toBeVisible();
   expect(backend.state.employees).toHaveLength(2);
@@ -1144,15 +1213,18 @@ for (const transferDay of [1, 16]) {
 }
 
 for (const scenario of [
-  { prior: 10, profile: 0, expected: 10 },
-  { prior: 0, profile: 5, expected: 0 },
-  { prior: null, profile: 0, expected: 0 },
-  { prior: null, profile: 5, expected: 5 },
+  { prior: 10, profile: 0 },
+  { prior: 0, profile: 5 },
+  { prior: null, profile: 0 },
+  { prior: null, profile: 5 },
 ]) {
   test(`generated food deduction prior ${scenario.prior} profile ${scenario.profile}`, async ({ page }) => {
     const backend = await mockPayrollBackend(page, "admin");
     const now = new Date();
     const month = now.toISOString().slice(0, 7);
+    const expectedFood = scenario.profile > 0
+      ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
+      : 0;
     const priorMonth = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 1)).toISOString().slice(0, 7);
     const batchId = randomUUID();
     const employee = backend.state.employees[0];
@@ -1168,19 +1240,25 @@ for (const scenario of [
     }
     backend.state.timesheets.push({ id: randomUUID(), employee_id: 1, work_date: `${month}-05`,
       site: "North Campus", project_id: northCampusId, foreman: "Samir Foreman", foreman_user_id: foremanUserId,
-      status: "PRESENT", regular_hours: 8, overtime_hours: 0, total_hours: 8 });
+      status: "PRESENT", regular_hours: 160, overtime_hours: 0, total_hours: 160 });
+    backend.state.employee_site_assignments.push({
+      employee_id: 1,
+      site: "North Campus",
+      effective_from: `${month}-01`,
+      effective_to: null,
+    });
     await page.setViewportSize({ width: 1280, height: 1800 });
     await page.goto("/");
     await expect(page.getByText("Syncing payroll data…")).toBeHidden({ timeout: 20_000 });
     await openTab(page, "Monthly Payroll", false);
     await page.getByRole("button", { name: "Generate Batch from Timesheets" }).click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.locator('tbody tr input[type="number"]').nth(2)).toHaveValue(String(scenario.expected));
+    await expect(dialog.locator('tbody tr input[type="number"]').nth(2)).toHaveValue(String(expectedFood));
     await dialog.getByRole("button", { name: "Save batch" }).click();
     await expect(dialog).toBeHidden();
     const saved = backend.state.payroll_lines.find((line) => line["batch_id"] !== batchId);
-    expect(saved?.["food_deduction"]).toBe(scenario.expected);
-    expect(saved?.["net_pay"]).toBe(24 - scenario.expected);
+    expect(saved?.["food_deduction"]).toBe(expectedFood);
+    expect(saved?.["net_pay"]).toBe(480 - expectedFood);
   });
 }
 

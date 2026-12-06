@@ -1,4 +1,5 @@
-const SERVER_FUNCTION_ORIGIN = new URL("https://payroll.mitcoman.com");
+import { SERVER_FUNCTION_ORIGIN } from "./payroll-build-config";
+
 const CAPACITOR_LOCAL_ORIGIN = "https://capacitor.local";
 
 export function createServerFunctionFetch(
