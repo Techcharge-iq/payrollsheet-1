@@ -1,6 +1,9 @@
 import { createStart, createCsrfMiddleware, createMiddleware } from "@tanstack/react-start";
+import { Capacitor } from "@capacitor/core";
 
 import { renderErrorPage } from "./lib/error-page";
+import { createServerFunctionFetch } from "./lib/server-function-fetch";
+import { isCsrfFetchSiteAllowed, isCsrfRequestOriginAllowed } from "./lib/mobile-server-security";
 import { attachSupabaseAuth } from "@/integrations/supabase/auth-attacher";
 
 const errorMiddleware = createMiddleware().server(async ({ next }) => {
@@ -23,9 +26,14 @@ const errorMiddleware = createMiddleware().server(async ({ next }) => {
 // from cross-site requests.
 const csrfMiddleware = createCsrfMiddleware({
   filter: (ctx) => ctx.handlerType === "serverFn",
+  origin: (origin, ctx) => isCsrfRequestOriginAllowed(origin, ctx.request.url),
+  secFetchSite: (site, ctx) => isCsrfFetchSiteAllowed(site, ctx.request.headers.get("Origin")),
 });
 
 export const startInstance = createStart(() => ({
   functionMiddleware: [attachSupabaseAuth],
   requestMiddleware: [errorMiddleware, csrfMiddleware],
+  serverFns: {
+    fetch: createServerFunctionFetch(() => Capacitor.isNativePlatform()),
+  },
 }));

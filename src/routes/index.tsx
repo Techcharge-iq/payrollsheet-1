@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { App } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import {
   BarChart2,
   CheckCircle2,
@@ -30,6 +32,8 @@ import {
 import type { Session } from "@supabase/supabase-js";
 
 import { LoginPage } from "@/components/payroll/LoginPage";
+import { PasswordUpdatePage } from "@/components/payroll/LoginPage";
+import { getNativeAuthCallbackCode } from "@/lib/native-auth-callback";
 const EmployeesTab = lazy(() =>
   import("@/components/payroll/EmployeesTab").then((module) => ({
     default: module.EmployeesTab,
@@ -190,6 +194,8 @@ function AuthGate() {
   const [role, setRole] = useState<string | null>(null);
   const [roleLoading, setRoleLoading] = useState(false);
   const [roleError, setRoleError] = useState("");
+  const [nativeAuthNotice, setNativeAuthNotice] = useState("");
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
   const currentUserId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -199,6 +205,11 @@ function AuthGate() {
         void clearPayrollCacheUser(currentUserId.current).catch((error: unknown) => {
           console.error("Could not clear signed-out payroll data from this browser.", error);
         });
+      }
+      if (Capacitor.isNativePlatform() && event === "PASSWORD_RECOVERY") {
+        setPasswordRecovery(true);
+      } else if (event === "SIGNED_OUT") {
+        setPasswordRecovery(false);
       }
       setSession(nextSession);
       setAuthLoading(false);
@@ -214,6 +225,49 @@ function AuthGate() {
     return () => {
       active = false;
       listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let active = true;
+    let removeListener: (() => Promise<void>) | undefined;
+    const processedCodes = new Set<string>();
+    const processCallback = async (rawUrl: string) => {
+      try {
+        const code = getNativeAuthCallbackCode(rawUrl);
+        if (!code || processedCodes.has(code)) return;
+        processedCodes.add(code);
+        const { error } = await db.auth.exchangeCodeForSession(code);
+        if (error) throw error;
+        if (active) setNativeAuthNotice("");
+      } catch (error) {
+        console.error("Could not complete the native authentication callback.", error);
+        if (active) setNativeAuthNotice("That sign-in link is invalid or has expired.");
+      }
+    };
+
+    void App.addListener("appUrlOpen", ({ url }) => {
+      void processCallback(url);
+    })
+      .then(async (listener) => {
+        if (!active) {
+          await listener.remove();
+          return;
+        }
+        removeListener = () => listener.remove();
+        const launchUrl = await App.getLaunchUrl();
+        if (launchUrl?.url) await processCallback(launchUrl.url);
+      })
+      .catch((error: unknown) => {
+        console.error("Could not initialize native authentication links.", error);
+        if (active) setNativeAuthNotice("Secure sign-in links are unavailable. Please try again.");
+      });
+
+    return () => {
+      active = false;
+      if (removeListener) void removeListener();
     };
   }, []);
 
@@ -260,7 +314,11 @@ function AuthGate() {
     );
   }
 
-  if (!session) return <LoginPage />;
+  if (!session) return <LoginPage authNotice={nativeAuthNotice} />;
+
+  if (passwordRecovery && Capacitor.isNativePlatform()) {
+    return <PasswordUpdatePage onComplete={() => setPasswordRecovery(false)} />;
+  }
 
   if (roleError || !role || !["admin", "hr", "manager", "foreman"].includes(role)) {
     return (
@@ -310,12 +368,14 @@ function Dashboard({
   const [cacheError, setCacheError] = useState("");
   const [cacheAttempt, setCacheAttempt] = useState(0);
   const attendanceDirtyRef = useRef(false);
+  const tabHistoryRef = useRef<TabId[]>([]);
   const activeTab = TABS.find((item) => item.id === tab);
 
   const cacheReady = cacheState === "ready";
   const employeesQuery = useEmployees(cacheReady);
   const needsPayrollHistory =
-    ["overview", "history", "slips", "advances", "deletions", "payment-control"].includes(tab) || mode !== null;
+    ["overview", "history", "slips", "advances", "deletions", "payment-control"].includes(tab) ||
+    mode !== null;
   const batchesQuery = useBatches(undefined, cacheReady && needsPayrollHistory);
   const saveEmployee = useSaveEmployee();
   const canDelete = role === "admin";
@@ -353,7 +413,8 @@ function Dashboard({
   const availableTabs = TABS.filter((item) => {
     if ("deleteOnly" in item && item.deleteOnly) return canAccessDeletePage;
     if ("adminOnly" in item && item.adminOnly && !canDelete) return false;
-    if (role === "foreman") return item.id === "timesheets" || item.id === "workforce" || item.id === "sites";
+    if (role === "foreman")
+      return item.id === "timesheets" || item.id === "workforce" || item.id === "sites";
     if (role === "manager") {
       return [
         "overview",
@@ -423,11 +484,67 @@ function Dashboard({
       ) {
         return;
       }
+      if (nextTab !== tab) tabHistoryRef.current.push(tab);
       attendanceDirtyRef.current = false;
       setTab(nextTab);
     },
     [tab],
   );
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let active = true;
+    let removeListener: (() => Promise<void>) | undefined;
+    void App.addListener("backButton", ({ canGoBack }) => {
+      if (commandOpen) {
+        setCommandOpen(false);
+        return;
+      }
+      if (mode) {
+        setMode(null);
+        return;
+      }
+      if (mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        return;
+      }
+
+      const previousTab = tabHistoryRef.current.pop();
+      if (previousTab) {
+        if (
+          tab === "timesheets" &&
+          attendanceDirtyRef.current &&
+          !window.confirm("Discard unsaved attendance changes?")
+        ) {
+          tabHistoryRef.current.push(previousTab);
+          return;
+        }
+        attendanceDirtyRef.current = false;
+        setTab(previousTab);
+        return;
+      }
+      if (canGoBack) {
+        window.history.back();
+        return;
+      }
+      void App.minimizeApp().catch((error: unknown) => {
+        console.error("Could not minimize the native app.", error);
+      });
+    })
+      .then((listener) => {
+        if (active) removeListener = () => listener.remove();
+        else void listener.remove();
+      })
+      .catch((error: unknown) => {
+        console.error("Could not initialize native back navigation.", error);
+      });
+
+    return () => {
+      active = false;
+      if (removeListener) void removeListener();
+    };
+  }, [commandOpen, mode, mobileMenuOpen, tab]);
 
   const addPasskey = async () => {
     setRegisteringPasskey(true);
@@ -890,11 +1007,7 @@ function Dashboard({
             )}
 
             {tab === "payment-control" && (
-              <PayrollPaymentControlTab
-                employees={employees}
-                role={role}
-                notify={notify}
-              />
+              <PayrollPaymentControlTab employees={employees} role={role} notify={notify} />
             )}
 
             {tab === "advances" && (

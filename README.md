@@ -47,6 +47,24 @@ npm run test:e2e
 npm run dev
 ```
 
+## Capacitor foundation
+
+`npm run build:mobile` creates a statically prerendered, hydrated root page at
+`.output/public/index.html` with its client assets alongside it. TanStack also emits
+`.output/server`, but a Capacitor app should package only `.output/public` and must not run or ship
+the Nitro server; the existing browser build remains `npm run build`.
+
+Native TanStack server-function calls are restricted to
+`https://payroll.mitcoman.com/_serverFn/`, preserve bearer authorization, and omit cookies. The
+server source allows only the Android and iOS Capacitor WebView origins. That server policy must be
+deployed and verified in staging before creating native platform projects or enabling mobile use.
+Native authentication uses the Keychain/Keystore-backed storage plugin; browser Supabase storage
+is unchanged, and the PWA service worker is not registered in native builds.
+
+The app-link association files and platform projects are not yet configured. Do not treat the
+callback handler or static build as proof of device-level deep-link, secure-storage, or hosted
+server behavior.
+
 ## Supabase sign-in and payroll roles
 
 The app uses Supabase email/password authentication. Create or invite each user from **Supabase Dashboard → Authentication → Users**; public sign-up is not needed. In the SQL Editor for the same Supabase project that stores the payroll tables, run the SQL in [`supabase/migrations/20260926000000_payroll_auth_roles.sql`](./supabase/migrations/20260926000000_payroll_auth_roles.sql). It preserves existing payroll rows, replaces public table policies, and enables role-based access.

@@ -2,6 +2,12 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import {
+  addMobileCorsHeaders,
+  createMobileCorsPreflight,
+  guardServerFunctionRequest,
+  serverFunctionBodyTooLargeResponse,
+} from "./lib/mobile-server-security";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -46,16 +52,31 @@ function isH3SwallowedErrorBody(body: string): boolean {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    const preflight = createMobileCorsPreflight(request);
+    if (preflight) return preflight;
+
+    const guarded = guardServerFunctionRequest(request);
+    if ("response" in guarded) return addMobileCorsHeaders(request, guarded.response);
+
     try {
       const handler = await getServerEntry();
-      const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      const response = await handler.fetch(guarded.request, env, ctx);
+      if (guarded.bodyExceeded()) {
+        return addMobileCorsHeaders(request, serverFunctionBodyTooLargeResponse());
+      }
+      return addMobileCorsHeaders(request, await normalizeCatastrophicSsrResponse(response));
     } catch (error) {
+      if (guarded.bodyExceeded()) {
+        return addMobileCorsHeaders(request, serverFunctionBodyTooLargeResponse());
+      }
       console.error(error);
-      return new Response(renderErrorPage(), {
-        status: 500,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
+      return addMobileCorsHeaders(
+        request,
+        new Response(renderErrorPage(), {
+          status: 500,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      );
     }
   },
 };

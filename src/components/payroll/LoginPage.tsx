@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Capacitor } from "@capacitor/core";
 import {
   ArrowRight,
   Eye,
@@ -15,13 +16,38 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { db } from "@/integrations/supabase/external-client";
 
-export function LoginPage() {
+export function LoginPage({ authNotice = "" }: { authNotice?: string }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showPasswordLogin, setShowPasswordLogin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [resetNotice, setResetNotice] = useState("");
+
+  const requestPasswordReset = async () => {
+    if (!email.trim()) {
+      setErrorMessage("Enter your email address to request a password reset.");
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMessage("");
+    setResetNotice("");
+    try {
+      const { error } = await db.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: "https://payroll.mitcoman.com/auth/callback",
+      });
+      if (error) throw error;
+      setResetNotice("If the account exists, a secure reset link has been sent.");
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Unable to request a password reset.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const signInWithPasskey = async () => {
     setSubmitting(true);
@@ -201,6 +227,32 @@ export function LoginPage() {
                   {errorMessage}
                 </p>
               )}
+              {authNotice && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-danger/25 bg-danger/10 px-3 py-2.5 text-sm font-medium text-danger"
+                >
+                  {authNotice}
+                </p>
+              )}
+              {resetNotice && (
+                <p
+                  role="status"
+                  className="rounded-xl border border-border bg-muted px-3 py-2.5 text-sm font-medium text-muted-foreground"
+                >
+                  {resetNotice}
+                </p>
+              )}
+              {Capacitor.isNativePlatform() && showPasswordLogin && (
+                <button
+                  type="button"
+                  onClick={() => void requestPasswordReset()}
+                  disabled={submitting}
+                  className="w-full text-center text-sm font-semibold text-navy underline-offset-4 hover:underline disabled:opacity-50"
+                >
+                  Forgot password?
+                </button>
+              )}
             </div>
 
             <p className="mt-6 text-center text-xs leading-5 text-muted-foreground">
@@ -209,6 +261,83 @@ export function LoginPage() {
           </div>
         </section>
       </div>
+    </main>
+  );
+}
+
+export function PasswordUpdatePage({ onComplete }: { onComplete: () => void }) {
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const updatePassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (password.length < 8) {
+      setErrorMessage("Use a password with at least 8 characters.");
+      return;
+    }
+    if (password !== confirmation) {
+      setErrorMessage("The passwords do not match.");
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMessage("");
+    try {
+      const { error } = await db.auth.updateUser({ password });
+      if (error) throw error;
+      onComplete();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Unable to update the password.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-canvas px-4 py-10">
+      <form
+        onSubmit={(event) => void updatePassword(event)}
+        className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-card p-6 shadow-lg"
+      >
+        <h1 className="font-display text-2xl font-extrabold text-navy">Set a new password</h1>
+        <Input
+          type="password"
+          autoComplete="new-password"
+          minLength={8}
+          required
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          placeholder="New password"
+          aria-label="New password"
+        />
+        <Input
+          type="password"
+          autoComplete="new-password"
+          minLength={8}
+          required
+          value={confirmation}
+          onChange={(event) => setConfirmation(event.target.value)}
+          placeholder="Confirm new password"
+          aria-label="Confirm new password"
+        />
+        {errorMessage && (
+          <p
+            role="alert"
+            className="rounded-xl border border-danger/25 bg-danger/10 px-3 py-2.5 text-sm font-medium text-danger"
+          >
+            {errorMessage}
+          </p>
+        )}
+        <Button
+          type="submit"
+          disabled={submitting}
+          className="h-12 w-full rounded-xl bg-navy text-base font-bold hover:bg-navy-dark"
+        >
+          {submitting ? "Updating password…" : "Update password"}
+        </Button>
+      </form>
     </main>
   );
 }
