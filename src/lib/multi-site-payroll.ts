@@ -8,6 +8,122 @@ import { toNum, type PayrollBatch } from "./payroll";
 
 export type SiteEntry = { work_date: string; site: string; status?: string | null };
 
+export interface EmployeeSiteSnapshot {
+  employee_id: number;
+  site: string;
+  foreman: string;
+  project_id: string | null;
+  foreman_user_id: string | null;
+  effective_from: string;
+  effective_to: string | null;
+}
+
+export interface EmployeeMonthAttendance {
+  employeeId: number;
+  month: string;
+  regularHours: number;
+  overtimeHours: number;
+  totalHours: number;
+  siteBreakdown: Array<{
+    projectId: string | null;
+    site: string;
+    foreman: string;
+    regularHours: number;
+    overtimeHours: number;
+  }>;
+}
+
+export function resolveEmployeeAssignmentSnapshot(
+  assignments: readonly EmployeeSiteSnapshot[],
+  employeeId: number,
+  snapshotDate: string,
+): EmployeeSiteSnapshot | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(snapshotDate)) {
+    throw new Error("Select a valid payroll assignment snapshot date.");
+  }
+  const matches = assignments
+    .filter(
+      (assignment) =>
+        Number(assignment.employee_id) === employeeId &&
+        assignment.effective_from <= snapshotDate &&
+        (!assignment.effective_to || assignment.effective_to >= snapshotDate),
+    )
+    .sort((a, b) => b.effective_from.localeCompare(a.effective_from));
+  if (matches.length === 0) return null;
+
+  const latestDate = matches[0]?.effective_from;
+  const latest = matches.filter((assignment) => assignment.effective_from === latestDate);
+  const identities = new Map(
+    latest
+      .filter((assignment) => assignment.project_id)
+      .map((assignment) => [assignment.project_id, assignment]),
+  );
+  if (latest.length > 1 && (identities.size !== 1 || identities.size === 0)) {
+    throw new Error(
+      `Employee ${employeeId} has ambiguous current-site assignments on ${snapshotDate}.`,
+    );
+  }
+  return latest[0] ?? null;
+}
+
+export function consolidateEmployeeMonthAttendance(
+  entries: ReadonlyArray<{
+    employee_id: number;
+    work_date: string;
+    status?: string | null;
+    regular_hours?: number | null;
+    overtime_hours?: number | null;
+    total_hours?: number | null;
+    site?: string | null;
+    project_id?: string | null;
+    foreman?: string | null;
+  }>,
+  employeeId: number,
+  month: string,
+): EmployeeMonthAttendance {
+  const siteMap = new Map<
+    string,
+    { projectId: string | null; site: string; foreman: string; regularHours: number; overtimeHours: number }
+  >();
+  let regularHours = 0;
+  let overtimeHours = 0;
+
+  entries
+    .filter((entry) => Number(entry.employee_id) === employeeId && entry.work_date.startsWith(`${month}-`))
+    .filter((entry) => entry.status === "PRESENT" || entry.status === "HALF_DAY")
+    .forEach((entry) => {
+      const regular = Number(entry.regular_hours ?? 0);
+      const overtime = Number(entry.overtime_hours ?? 0);
+      regularHours += regular;
+      overtimeHours += overtime;
+
+      const site = (entry.site ?? "").trim();
+      const projectId = entry.project_id?.trim() || null;
+      const foreman = (entry.foreman ?? "").trim();
+      const key = projectId ? `id:${projectId}` : `name:${site.toLowerCase()}`;
+      const existing = siteMap.get(key) ?? {
+        projectId,
+        site,
+        foreman,
+        regularHours: 0,
+        overtimeHours: 0,
+      };
+      existing.regularHours += regular;
+      existing.overtimeHours += overtime;
+      if (!existing.foreman && foreman) existing.foreman = foreman;
+      siteMap.set(key, existing);
+    });
+
+  return {
+    employeeId,
+    month,
+    regularHours,
+    overtimeHours,
+    totalHours: regularHours + overtimeHours,
+    siteBreakdown: [...siteMap.values()].sort((a, b) => a.site.localeCompare(b.site)),
+  };
+}
+
 const norm = (v?: string | null) => (v ?? "").trim().toLowerCase();
 export const sameSite = (a?: string | null, b?: string | null) => norm(a) === norm(b);
 

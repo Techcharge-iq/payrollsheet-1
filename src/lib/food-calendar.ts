@@ -3,6 +3,9 @@ import { sameSite, type SiteEntry } from "./multi-site-payroll";
 export interface FoodDeployment {
   employee_id: number;
   site: string;
+  foreman?: string;
+  project_id?: string | null;
+  foreman_user_id?: string | null;
   effective_from: string;
   effective_to: string | null;
 }

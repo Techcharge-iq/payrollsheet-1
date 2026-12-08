@@ -120,3 +120,22 @@ export function allocationTotals(rows: AllocationRow[]) {
     balance: sum((row) => row.balance),
   };
 }
+
+export function reconcileEmployeeMonthAllocation(input: {
+  totalHours: number;
+  allocatedHours: number;
+  unallocatedHours: number;
+  grossSalary: number;
+  allocatedGross: number;
+  unallocatedGross: number;
+}): string | null {
+  const hourTotal = Math.round((input.allocatedHours + input.unallocatedHours) * 1000) / 1000;
+  const grossTotal = Math.round((input.allocatedGross + input.unallocatedGross) * 1000) / 1000;
+  if (Math.abs(hourTotal - input.totalHours) > 0.001) {
+    return "Site hours plus unallocated hours do not equal approved payroll hours.";
+  }
+  if (Math.abs(grossTotal - input.grossSalary) > 0.001) {
+    return "Site gross plus unallocated gross does not equal employee gross salary.";
+  }
+  return null;
+}

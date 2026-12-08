@@ -102,6 +102,11 @@ const PayrollPaymentControlTab = lazy(() =>
     default: module.PayrollPaymentControlTab,
   })),
 );
+const ForemanFundsTab = lazy(() =>
+  import("@/components/payroll/ForemanFundsTab").then((module) => ({
+    default: module.ForemanFundsTab,
+  })),
+);
 const SiteMap = lazy(() =>
   import("@/components/sites/SiteMap").then((module) => ({
     default: module.SiteMap,
@@ -161,6 +166,7 @@ const TABS = [
   { id: "workforce", label: "Workforce & Leave", icon: BriefcaseBusiness },
   { id: "payroll", label: "Monthly Payroll", icon: Save },
   { id: "payment-control", label: "Payroll Payment Control", icon: Banknote },
+  { id: "foreman-funds", label: "Foreman Funds", icon: Banknote },
   { id: "timesheets", label: "Daily Timesheets", icon: Clock3 },
   { id: "attendance", label: "Attendance Report", icon: CalendarDays },
   { id: "sites", label: "GIS Site Map", icon: MapPin },
@@ -374,7 +380,7 @@ function Dashboard({
   const cacheReady = cacheState === "ready";
   const employeesQuery = useEmployees(cacheReady);
   const needsPayrollHistory =
-    ["overview", "history", "slips", "advances", "deletions", "payment-control"].includes(tab) ||
+    ["overview", "history", "slips", "advances", "deletions", "payment-control", "foreman-funds"].includes(tab) ||
     mode !== null;
   const batchesQuery = useBatches(undefined, cacheReady && needsPayrollHistory);
   const saveEmployee = useSaveEmployee();
@@ -414,13 +420,14 @@ function Dashboard({
     if ("deleteOnly" in item && item.deleteOnly) return canAccessDeletePage;
     if ("adminOnly" in item && item.adminOnly && !canDelete) return false;
     if (role === "foreman")
-      return item.id === "timesheets" || item.id === "workforce" || item.id === "sites";
+      return ["timesheets", "workforce", "sites", "foreman-funds"].includes(item.id);
     if (role === "manager") {
       return [
         "overview",
         "workforce",
         "payroll",
         "payment-control",
+        "foreman-funds",
         "timesheets",
         "attendance",
         "sites",
@@ -1008,6 +1015,10 @@ function Dashboard({
 
             {tab === "payment-control" && (
               <PayrollPaymentControlTab employees={employees} role={role} notify={notify} />
+            )}
+
+            {tab === "foreman-funds" && (
+              <ForemanFundsTab employees={employees} role={role} notify={notify} />
             )}
 
             {tab === "advances" && (

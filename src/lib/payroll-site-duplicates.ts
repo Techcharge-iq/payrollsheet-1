@@ -40,9 +40,7 @@ export function assertNoDuplicateSitePayroll(
       }
       const batch = byId.get(other.batch_id);
       if (!batch || batch.month !== target.month) continue;
-      if (other.batch_id === target.id || allSites(target.site) || allSites(batch.site) || normalize(batch.site) === normalize(target.site)) {
-        throw new Error(`Employee ${row.employee_id} is already included in payroll for this site or an all-sites batch in ${target.month}. Open the existing batch instead.`);
-      }
+      throw new Error(`Employee ${row.employee_id} is already included in another payroll batch for ${target.month}. One consolidated employee-month line is required.`);
     }
     considered.push(row);
   }
