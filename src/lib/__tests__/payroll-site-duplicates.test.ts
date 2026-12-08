@@ -8,10 +8,8 @@ const batches = [
 ];
 const existing = [{ id: "paid-line", batch_id: "adam", employee_id: 7 }];
 describe("server payroll duplicate preflight", () => {
-  it("allows T-59 without replacing Adam's existing line", () => {
-    expect(() => assertNoDuplicateSitePayroll([{ batch_id: "t59", employee_id: 7 }], batches, existing)).not.toThrow();
-    expect(existing[0]?.id).toBe("paid-line");
-    expect(existing[0]?.batch_id).toBe("adam");
+  it("blocks T-59 when Adam already contains the employee in the employee-month", () => {
+    expect(() => assertNoDuplicateSitePayroll([{ batch_id: "t59", employee_id: 7 }], batches, existing)).toThrow("already included");
   });
   it("blocks another batch at the same site", () => {
     expect(() => assertNoDuplicateSitePayroll([{ batch_id: "adam2", employee_id: 7 }], batches, existing)).toThrow("already included");
@@ -25,7 +23,7 @@ describe("server payroll duplicate preflight", () => {
   });
   it("blocks repeated employees in the submitted batch", () => {
     const row = { batch_id: "t59", employee_id: 7 };
-    expect(() => assertNoDuplicateSitePayroll([row, row], batches, existing)).toThrow("more than once");
+    expect(() => assertNoDuplicateSitePayroll([row, row], batches, [])).toThrow("more than once");
   });
   it("checks sibling batches within the same submission", () => {
     expect(() => assertNoDuplicateSitePayroll([
@@ -35,7 +33,7 @@ describe("server payroll duplicate preflight", () => {
     expect(() => assertNoDuplicateSitePayroll([
       { batch_id: "adam", employee_id: 7 },
       { batch_id: "t59", employee_id: 7 },
-    ], batches, [])).not.toThrow();
+    ], batches, [])).toThrow("already included");
   });
   it("rejects changing the employee attached to an existing payroll line", () => {
     expect(() => assertNoDuplicateSitePayroll([{ id: "paid-line", batch_id: "adam", employee_id: 8 }], batches, existing)).toThrow("reassigned");

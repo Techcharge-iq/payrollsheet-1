@@ -2,7 +2,9 @@ import { attendanceEmployeeOrder } from "@/lib/attendance-order";
 import {
   attendanceBelongsToBatch,
   advanceRecoverySite,
+  consolidateEmployeeMonthAttendance,
   lastActiveSite,
+  resolveEmployeeAssignmentSnapshot,
   siteAdvanceDeduction,
   sameSite,
   remainingAdvanceForBatch,
@@ -526,6 +528,7 @@ export function PayrollTab({
 }: Props) {
   const [month, setMonth] = useState(currentPayrollMonth);
   const [generationSite, setGenerationSite] = useState("");
+  const [snapshotDate, setSnapshotDate] = useState(() => new Date().toISOString().slice(0, 10));
   const isMissingPayrollSettingsError = (
     error: { code?: string; message?: string; status?: number } | null,
   ) =>
@@ -542,7 +545,9 @@ export function PayrollTab({
       fetchAllPages<FoodDeployment>(() =>
         dbAny
           .from("employee_site_assignments")
-          .select("id,employee_id,site,effective_from,effective_to"),
+          .select(
+            "id,employee_id,site,foreman,project_id,foreman_user_id,effective_from,effective_to",
+          ),
       ),
   });
   const foodDeployments = foodDeploymentsQuery.data ?? [];
@@ -804,10 +809,8 @@ export function PayrollTab({
       notify("Timesheet data is still loading. Try again in a moment.", "warn");
       return;
     }
-    const monthlyEntries = timesheets.filter(
-      (entry) =>
-        entry.work_date.startsWith(`${month}-`) &&
-        (!generationSite || sameSite(entry.site, generationSite)),
+    const monthlyEntries = timesheets.filter((entry) =>
+      entry.work_date.startsWith(`${month}-`),
     );
     if (!monthlyEntries.length) {
       notify(
@@ -838,9 +841,44 @@ export function PayrollTab({
     let skipped = 0;
     const lines: PayrollLine[] = [];
     const inactive: string[] = [];
+    const missingAssignments: string[] = [];
+    const ambiguousAssignments: string[] = [];
     totals.forEach((total, employeeId) => {
       if (locked.has(String(employeeId))) {
         skipped += 1;
+        return;
+      }
+      let assignment;
+      try {
+        assignment = resolveEmployeeAssignmentSnapshot(
+          foodDeployments.filter((entry) => entry.employee_id === employeeId).map((entry) => ({
+            employee_id: Number(entry.employee_id),
+            site: entry.site,
+            foreman: entry.foreman ?? "",
+            project_id: entry.project_id ?? null,
+            foreman_user_id: entry.foreman_user_id ?? null,
+            effective_from: entry.effective_from,
+            effective_to: entry.effective_to,
+          })),
+          employeeId,
+          snapshotDate,
+        );
+      } catch (error) {
+        ambiguousAssignments.push(
+          error instanceof Error ? error.message : `Employee ${employeeId}`,
+        );
+        return;
+      }
+      if (!assignment) {
+        missingAssignments.push(`Employee ${employeeId}`);
+        return;
+      }
+      if (
+        generationSite &&
+        (assignment.project_id
+          ? projects.find((project) => project.name === generationSite)?.id !== assignment.project_id
+          : !sameSite(assignment.site, generationSite))
+      ) {
         return;
       }
       const employee = employees.find((item) => item.id === employeeId);
@@ -950,11 +988,12 @@ export function PayrollTab({
       });
       const line: PayrollLine = {
         employee_id: employee.id,
-        foreman: total.foremen.size === 1 ? ([...total.foremen][0] ?? "") : "Multiple foremen",
+        foreman: assignment.foreman || (total.foremen.size === 1 ? ([...total.foremen][0] ?? "") : "Multiple foremen"),
         foreman_user_id:
-          total.foremen.size === 1
+          assignment.foreman_user_id ??
+          (total.foremen.size === 1
             ? (foremen.find((item) => item.full_name === [...total.foremen][0])?.user_id ?? null)
-            : null,
+            : null),
         hours: Number((total.regularHours + total.overtimeHours).toFixed(3)),
         rate: effectiveRate,
         rate_segments: rateSegments,
@@ -976,6 +1015,11 @@ export function PayrollTab({
         deductions: finalCalculation.deductions,
         advance_recovery: finalCalculation.advanceRecovery,
         net_pay: finalCalculation.netPay,
+        actual_site_breakdown: consolidateEmployeeMonthAttendance(
+          monthlyEntries,
+          employeeId,
+          month,
+        ).siteBreakdown,
         days_worked: new Set(
           monthlyEntries
             .filter(
@@ -985,21 +1029,7 @@ export function PayrollTab({
             )
             .map((entry) => entry.work_date),
         ).size,
-        site: (() => {
-          const sites = [
-            ...new Set(
-              monthlyEntries
-                .filter((entry) => entry.employee_id === employeeId)
-                .map((entry) => entry.site.trim())
-                .filter(Boolean),
-            ),
-          ];
-          return sites.length === 1
-            ? sites[0]!
-            : sites.length
-              ? "Multiple sites"
-              : generationSite || "Multiple sites";
-        })(),
+        site: assignment.site,
       };
       lines.push(line);
     });
@@ -1052,8 +1082,8 @@ export function PayrollTab({
       attendance_snapshot: monthAttendanceSnapshot,
     });
     notify(
-      `${lines.length} employee payroll line(s) generated${generationSite ? ` for ${generationSite}` : ""} for review.${skipped ? ` ${skipped} already included or unavailable employee(s) skipped.` : ""}${missingAttendance ? ` ${missingAttendance} active employee(s) had no recorded attendance and were not added.` : ""}${inactive.length ? ` ${inactive.length} inactive or unconfigured employee(s) need review.` : ""}`,
-      skipped || missingAttendance > 0 || inactive.length > 0 ? "warn" : "ok",
+      `${lines.length} employee payroll line(s) generated${generationSite ? ` for ${generationSite}` : ""} for review.${skipped ? ` ${skipped} already included or unavailable employee(s) skipped.` : ""}${missingAttendance ? ` ${missingAttendance} active employee(s) had no recorded attendance and were not added.` : ""}${missingAssignments.length ? ` ${missingAssignments.length} employee(s) had no assignment snapshot and were not added.` : ""}${ambiguousAssignments.length ? ` ${ambiguousAssignments.length} employee(s) had ambiguous assignments and were not added.` : ""}${inactive.length ? ` ${inactive.length} inactive or unconfigured employee(s) need review.` : ""}`,
+      skipped || missingAttendance > 0 || missingAssignments.length > 0 || ambiguousAssignments.length > 0 || inactive.length > 0 ? "warn" : "ok",
     );
   };
 
@@ -1993,6 +2023,21 @@ export function PayrollTab({
             ))}
           </select>
         </div>
+        <div className="min-w-44 flex-1">
+          <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Assignment snapshot date
+          </label>
+          <input
+            type="date"
+            value={snapshotDate}
+            onChange={(event) => {
+              setSnapshotDate(event.target.value);
+              setPreview(null);
+            }}
+            className={input}
+            aria-label="Assignment snapshot date"
+          />
+        </div>
         <div className="text-xs text-muted-foreground">
           <span className="font-semibold">Food: 1 OMR / calendar day</span>
           <span className="ml-2">{monthlyCalendarFood(month, 1)} OMR / month</span>
@@ -2022,8 +2067,6 @@ export function PayrollTab({
                 <div>
                   <h3 className="text-lg font-extrabold text-navy">Payroll preview</h3>
                   <p className="text-xs text-muted-foreground">
-                    {monthLabel(preview.month)} · {preview.lines.length} employee(s) · regular rate
-                    only
                     {monthLabel(preview.month)} · {preview.site} · {preview.lines.length}{" "}
                     employee(s) · regular rate only
                   </p>
@@ -2073,7 +2116,14 @@ export function PayrollTab({
                             {fmt(toNum(l.net_pay ?? l.net_salary))}
                           </td>
                           <td className="px-2 py-1.5 text-right">{l.days_worked ?? 0}</td>
-                          <td className="px-2 py-1.5">{l.site ?? preview.site}</td>
+                          <td className="px-2 py-1.5">
+                            <div className="font-semibold">{l.site ?? preview.site}</div>
+                            {(l.actual_site_breakdown ?? []).map((allocation) => (
+                              <div key={`${allocation.projectId ?? allocation.site}:${allocation.foreman}`} className="text-[10px] text-muted-foreground">
+                                {allocation.site}: {fmt(allocation.regularHours + allocation.overtimeHours)} h
+                              </div>
+                            ))}
+                          </td>
                         </tr>
                       );
                     })}

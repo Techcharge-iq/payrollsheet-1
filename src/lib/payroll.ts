@@ -41,6 +41,13 @@ export interface PayrollLine {
   overtime_multiplier?: number | null;
   days_worked?: number;
   site?: string;
+  actual_site_breakdown?: Array<{
+    projectId: string | null;
+    site: string;
+    foreman: string;
+    regularHours: number;
+    overtimeHours: number;
+  }>;
 }
 
 export interface PayrollRateSegment {
@@ -370,18 +377,11 @@ export function lockedEmployeeIds(
   currentBatchId: string | null,
   site?: string | null,
 ) {
-  // Site-aware: a transferred employee may have one line per site in the same month.
-  const norm = (v?: string | null) => (v ?? "").trim().toLowerCase();
-  const isAll = (v?: string | null) =>
-    !norm(v) || norm(v) === "multiple sites" || norm(v) === "all sites";
+  // A consolidated employee-month line belongs once, regardless of actual worked sites.
+  void site;
   const set = new Set<string>();
   batches
-    .filter(
-      (b) =>
-        b.month === month &&
-        b.id !== currentBatchId &&
-        (site === undefined || isAll(site) || isAll(b.site) || norm(b.site) === norm(site)),
-    )
+    .filter((b) => b.month === month && b.id !== currentBatchId)
     .forEach((b) => b.lines.forEach((l) => l.employee_id && set.add(String(l.employee_id))));
   return set;
 }
