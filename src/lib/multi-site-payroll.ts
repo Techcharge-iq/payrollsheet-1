@@ -58,12 +58,76 @@ export function resolveEmployeeAssignmentSnapshot(
       .filter((assignment) => assignment.project_id)
       .map((assignment) => [assignment.project_id, assignment]),
   );
-  if (latest.length > 1 && (identities.size !== 1 || identities.size === 0)) {
+  if (latest.length > 1 && identities.size !== 1) {
     throw new Error(
       `Employee ${employeeId} has ambiguous current-site assignments on ${snapshotDate}.`,
     );
   }
   return latest[0] ?? null;
+}
+
+/**
+ * Payroll site for an employee who has attendance: the assignment on the snapshot date,
+ * then the latest assignment overlapping the payroll month, then the last site worked.
+ * Attendance alone is enough to be paid, so a missing assignment record never drops a worker.
+ */
+export function resolvePayrollAssignment(
+  assignments: readonly EmployeeSiteSnapshot[],
+  employeeId: number,
+  snapshotDate: string,
+  month: string,
+  entries: ReadonlyArray<{
+    employee_id: number;
+    work_date: string;
+    site: string;
+    status?: string | null;
+    foreman?: string | null;
+    project_id?: string | null;
+    foreman_user_id?: string | null;
+  }>,
+): EmployeeSiteSnapshot | null {
+  const snapshot = resolveEmployeeAssignmentSnapshot(assignments, employeeId, snapshotDate);
+  if (snapshot) return snapshot;
+
+  const [year = 0, monthNumber = 0] = month.split("-").map(Number);
+  const start = `${month}-01`;
+  const end = `${month}-${String(new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()).padStart(2, "0")}`;
+  const overlapping = assignments
+    .filter(
+      (assignment) =>
+        Number(assignment.employee_id) === employeeId &&
+        assignment.effective_from <= end &&
+        (!assignment.effective_to || assignment.effective_to >= start),
+    )
+    .sort((a, b) => b.effective_from.localeCompare(a.effective_from));
+  const latest = overlapping.filter(
+    (assignment) => assignment.effective_from === overlapping[0]?.effective_from,
+  );
+  const identities = new Set(
+    latest.map((assignment) => assignment.project_id ?? `site:${assignment.site.trim().toLowerCase()}`),
+  );
+  if (latest[0] && identities.size === 1) return latest[0];
+
+  const worked = entries
+    .filter(
+      (entry) =>
+        entry.employee_id === employeeId &&
+        entry.work_date.startsWith(`${month}-`) &&
+        entry.site.trim() &&
+        (entry.status === "PRESENT" || entry.status === "HALF_DAY"),
+    )
+    .sort((a, b) => a.work_date.localeCompare(b.work_date))
+    .at(-1);
+  if (!worked) return null;
+  return {
+    employee_id: employeeId,
+    site: worked.site.trim(),
+    foreman: worked.foreman ?? "",
+    project_id: worked.project_id ?? null,
+    foreman_user_id: worked.foreman_user_id ?? null,
+    effective_from: start,
+    effective_to: end,
+  };
 }
 
 export function consolidateEmployeeMonthAttendance(

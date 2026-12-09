@@ -84,7 +84,8 @@ async function parseXlsx(file: File, decodeDates = false): Promise<string[][]> {
   const workbook = parseXml(await workbookFile.async("text"), "workbook");
   // Attendance day headers can be numeric Excel dates formatted as "1-Nov".
   // Keep payroll imports unchanged; decode only in the raw attendance reader.
-  const dateStyles = new Set<number>();
+  // style index -> whether the cell's format shows the year to the person reading the sheet
+  const dateStyles = new Map<number, boolean>();
   const stylesFile = decodeDates ? zip.file("xl/styles.xml") : null;
   if (stylesFile) {
     const styles = parseXml(await stylesFile.async("text"), "styles");
@@ -97,7 +98,7 @@ async function parseXlsx(file: File, decodeDates = false): Promise<string[][]> {
       const formatId = Number(xf.getAttribute("numFmtId"));
       const format = (customFormats.get(formatId) ?? "").replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
       if ((formatId >= 14 && formatId <= 17) || formatId === 22 || /[dy]/i.test(format)) {
-        dateStyles.add(index);
+        dateStyles.set(index, customFormats.has(formatId) ? /y/i.test(format) : formatId !== 16);
       }
     });
   }
@@ -161,7 +162,12 @@ async function parseXlsx(file: File, decodeDates = false): Promise<string[][]> {
       if ((!type || type === "n") && dateStyles.has(Number(cell.getAttribute("s"))) &&
           value !== "" && Number.isFinite(serial) && serial >= 0 && serial < 2958466) {
         const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, serial < 60 ? 31 : 30);
-        cells[index] = new Date(epoch + Math.floor(serial) * 86400000).toISOString().slice(0, 10);
+        const date = new Date(epoch + Math.floor(serial) * 86400000);
+        // Excel silently stores a year behind headers such as "1-Dec". When the format hides
+        // it, pass on only what the sheet shows so an invisible year cannot reject the column.
+        cells[index] = dateStyles.get(Number(cell.getAttribute("s")))
+          ? date.toISOString().slice(0, 10)
+          : `${date.getUTCDate()}-${date.toLocaleString("en-US", { month: "short", timeZone: "UTC" })}`;
       } else {
         cells[index] = text;
       }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceRecoverySite, consolidateEmployeeMonthAttendance, lastActiveSite, proratedFood, resolveEmployeeAssignmentSnapshot, siteAdvanceDeduction, siteDayShare } from "../multi-site-payroll";
+import { advanceRecoverySite, consolidateEmployeeMonthAttendance, lastActiveSite, proratedFood, resolveEmployeeAssignmentSnapshot, resolvePayrollAssignment, siteAdvanceDeduction, siteDayShare } from "../multi-site-payroll";
 
 const entries = [
   ...Array.from({ length: 15 }, (_, i) => ({ work_date: `2026-10-${String(i + 1).padStart(2, "0")}`, site: "A", status: "PRESENT" })),
@@ -27,6 +27,20 @@ describe("multi-site payroll", () => {
       { employee_id: 7, site: "T61", foreman: "Salim", project_id: "t61", foreman_user_id: null, effective_from: "2026-11-16", effective_to: null },
     ], 7, "2026-11-20");
     expect(assignment?.project_id).toBe("t61");
+  });
+  it("keeps a worker with attendance when no assignment is active on the snapshot date", () => {
+    const worked = [
+      { employee_id: 7, work_date: "2026-10-05", site: "Barka", foreman: "Ali", status: "PRESENT" },
+      { employee_id: 7, work_date: "2026-10-20", site: "T61", foreman: "Salim", status: "PRESENT" },
+      { employee_id: 7, work_date: "2026-10-25", site: "Barka", foreman: "Ali", status: "ABSENT" },
+    ];
+    // Never formally assigned: paid at the last site worked.
+    expect(resolvePayrollAssignment([], 7, "2026-12-09", "2026-10", worked)).toMatchObject({ site: "T61", foreman: "Salim" });
+    // Left before the snapshot date: the assignment that covered the payroll month still counts.
+    expect(resolvePayrollAssignment([
+      { employee_id: 7, site: "Barka", foreman: "Ali", project_id: "barka", foreman_user_id: null, effective_from: "2026-09-01", effective_to: "2026-10-31" },
+    ], 7, "2026-12-09", "2026-10", worked)?.project_id).toBe("barka");
+    expect(resolvePayrollAssignment([], 7, "2026-12-09", "2026-10", [])).toBeNull();
   });
   it("prorates food by site days", () => {
     expect(siteDayShare(entries, "A")).toBe(0.5);

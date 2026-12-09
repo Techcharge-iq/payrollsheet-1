@@ -114,6 +114,7 @@ SET search_path = public
 AS $$
 DECLARE
   fund_id UUID;
+  batch_row RECORD;
 BEGIN
   IF auth.uid() IS NULL
      OR NOT public.has_payroll_role(ARRAY['admin','hr']) THEN

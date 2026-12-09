@@ -112,6 +112,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "@xmldom/xmldom": "^0.9.12",
     "drizzle-kit": "^0.31.11",
     "drizzle-orm": "0.x",
     "eslint": "^9.32.0",

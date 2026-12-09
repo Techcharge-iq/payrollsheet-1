@@ -4,7 +4,7 @@ import {
   advanceRecoverySite,
   consolidateEmployeeMonthAttendance,
   lastActiveSite,
-  resolveEmployeeAssignmentSnapshot,
+  resolvePayrollAssignment,
   siteAdvanceDeduction,
   sameSite,
   remainingAdvanceForBatch,
@@ -529,6 +529,14 @@ export function PayrollTab({
   const [month, setMonth] = useState(currentPayrollMonth);
   const [generationSite, setGenerationSite] = useState("");
   const [snapshotDate, setSnapshotDate] = useState(() => new Date().toISOString().slice(0, 10));
+  // A past payroll month is judged by where people were assigned at that month's end, not today.
+  useEffect(() => {
+    const [year = 0, monthNumber = 0] = month.split("-").map(Number);
+    if (!year || !monthNumber) return;
+    const monthEnd = `${month}-${String(new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()).padStart(2, "0")}`;
+    const today = new Date().toISOString().slice(0, 10);
+    setSnapshotDate(monthEnd < today ? monthEnd : today);
+  }, [month]);
   const isMissingPayrollSettingsError = (
     error: { code?: string; message?: string; status?: number } | null,
   ) =>
@@ -850,7 +858,7 @@ export function PayrollTab({
       }
       let assignment;
       try {
-        assignment = resolveEmployeeAssignmentSnapshot(
+        assignment = resolvePayrollAssignment(
           foodDeployments.filter((entry) => entry.employee_id === employeeId).map((entry) => ({
             employee_id: Number(entry.employee_id),
             site: entry.site,
@@ -862,6 +870,8 @@ export function PayrollTab({
           })),
           employeeId,
           snapshotDate,
+          month,
+          monthlyEntries,
         );
       } catch (error) {
         ambiguousAssignments.push(
