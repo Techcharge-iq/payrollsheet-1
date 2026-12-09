@@ -23,3 +23,6 @@
 
 - Payroll generation resolves each attended employee's site via resolvePayrollAssignment: snapshot-date assignment, then month-overlapping assignment, then last site worked; attendance alone must never drop a worker, and the snapshot date defaults to the payroll month's end for past months.
 - The raw XLSX reader emits a year for date headers only when the cell format displays one; hidden Excel years must not fail month validation.
+- Foreman fund edits/deletes are admin-only atomic actions in `fix-foreman-funds.sql`: funds stay at or above confirmed distributions; employee payments reverse through the ledger, never erase.
+- Setup checks (`schema-probe.ts`) probe actions with real parameter names and nulls; the not-found message repeats the requested name, so it proves nothing.
+- `payroll-coverage.ts` compares attendance with employee-month payroll totals; payroll without daily attendance is listed, not flagged (monthly-hours sites).

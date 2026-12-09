@@ -26,6 +26,7 @@ import {
   Eye,
   FileSpreadsheet,
   HardHat,
+  ListChecks,
   LoaderCircle,
   Pencil,
   Plus,
@@ -65,6 +66,8 @@ import {
   useTimesheetsForMonth,
 } from "@/lib/payroll-data";
 import { useActiveForemen, useProjects } from "@/lib/management-data";
+import { comparePayrollCoverage } from "@/lib/payroll-coverage";
+import { PayrollCoverageDialog } from "./PayrollCoverageDialog";
 import { downloadPayrollImportTemplate, readPayrollImport } from "@/lib/payroll-excel";
 import {
   downloadPayrollBatch,
@@ -780,6 +783,20 @@ export function PayrollTab({
     site: string;
     lines: PayrollLine[];
   } | null>(null);
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  // Workers with attendance who are in no saved batch for the month (and not in the open preview).
+  const coverage = useMemo(
+    () =>
+      comparePayrollCoverage({
+        month,
+        entries: timesheets,
+        batches: monthBatches,
+        site: generationSite,
+        ...(preview && preview.month === month ? { previewLines: preview.lines } : {}),
+      }),
+    [month, timesheets, monthBatches, generationSite, preview],
+  );
+  const coverageIssues = coverage.missing + coverage.hoursDiffer;
   const generateFromTimesheets = (previewOnly = false) => {
     if (
       batchesQuery.error ||
@@ -2089,6 +2106,37 @@ export function PayrollTab({
                   <X size={15} />
                 </button>
               </div>
+              {coverageIssues > 0 ? (
+                <div
+                  role="alert"
+                  className="mb-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 p-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <span className="font-bold">
+                      {coverage.missing} worker(s) with attendance would still be missing
+                    </span>
+                    {coverage.hoursDiffer > 0 && ` · ${coverage.hoursDiffer} with different hours`}
+                    <div className="truncate text-muted-foreground">
+                      {coverage.rows
+                        .filter((row) => row.status === "missing")
+                        .slice(0, 6)
+                        .map(
+                          (row) =>
+                            employees.find((item) => item.id === row.employeeId)?.name ??
+                            `Employee ${row.employeeId}`,
+                        )
+                        .join(", ")}
+                    </div>
+                  </div>
+                  <button onClick={() => setCoverageOpen(true)} className={btnOutline}>
+                    Review
+                  </button>
+                </div>
+              ) : (
+                <p className="mb-3 rounded-lg border border-money/30 bg-money/10 p-2 text-xs font-semibold text-money">
+                  Every worker with attendance is covered by a saved batch or this preview.
+                </p>
+              )}
               <div className="min-h-0 flex-1 overflow-auto">
                 <table className="w-full min-w-[860px] text-xs">
                   <thead className="sticky top-0 bg-navy-soft">
@@ -2209,6 +2257,29 @@ export function PayrollTab({
           <Clock3 size={15} />{" "}
           {timesheetsLoading ? "Loading timesheets…" : "Generate Batch from Timesheets"}
         </button>
+        <button
+          type="button"
+          onClick={() => setCoverageOpen(true)}
+          disabled={timesheetsLoading || Boolean(timesheetsError) || batchesQuery.isLoading}
+          className={btnOutline}
+        >
+          <ListChecks size={15} /> Check missing workers
+          {!preview && coverageIssues > 0 && (
+            <span className="rounded-full bg-danger px-1.5 text-[10px] font-bold text-primary-foreground">
+              {coverageIssues}
+            </span>
+          )}
+        </button>
+        {coverageOpen && (
+          <PayrollCoverageDialog
+            month={month}
+            site={generationSite}
+            result={coverage}
+            employees={employees}
+            includesPreview={Boolean(preview)}
+            onClose={() => setCoverageOpen(false)}
+          />
+        )}
         {canDelete && (
           <button
             type="button"

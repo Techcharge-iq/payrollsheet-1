@@ -3,6 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchAllPages } from "@/lib/paged-query";
+import { hintNamesFunction } from "@/lib/schema-probe";
 
 export type CheckState = "applied" | "missing" | "manual" | "ok" | "issue";
 
@@ -24,9 +25,7 @@ async function columnExists(db: SupabaseClient<any>, table: string, column: stri
 /** Detects an RPC by name without executing it: wrong params make PostgREST suggest the real signature. */
 async function functionExists(db: SupabaseClient<any>, name: string) {
   const { error } = await db.rpc(name, { __status_probe: 1 } as any);
-  if (!error) return true;
-  const text = `${error.message} ${error.hint ?? ""} ${error.details ?? ""}`;
-  return error.code !== "PGRST202" || text.includes(`${name}(`);
+  return hintNamesFunction(name, error);
 }
 
 export const runMigrationStatus = createServerFn({ method: "POST" })

@@ -45,3 +45,43 @@ export function validateForemanDistribution(
   }
   return null;
 }
+
+/** Admin correction of a released fund: it can never drop below what employees already received from it. */
+export function validateForemanFundEdit(amount: number, distributed: number): string | null {
+  const invalid = validateForemanFundRelease(amount);
+  if (invalid) return invalid;
+  if (amount < distributed - 0.0005) {
+    return `Fund amount cannot be less than the ${roundMoney(distributed)} already paid to employees from it.`;
+  }
+  return null;
+}
+
+/** A fund can be deleted only while no confirmed employee payment depends on it. */
+export function foremanFundDeleteBlock(confirmedDistributions: number): string | null {
+  return confirmedDistributions > 0
+    ? "Employee payments were confirmed from this fund. Delete those employee payments first."
+    : null;
+}
+
+/** Admin correction of one employee payment: limits are checked as if the old amount were returned first. */
+export function validateForemanDistributionEdit(
+  input: {
+    fundAmount: number;
+    fundDistributed: number;
+    employeeNet: number;
+    employeePaid: number;
+    currentAmount: number;
+  },
+  amount: number,
+): string | null {
+  return validateForemanDistribution(
+    {
+      fundAmount: input.fundAmount,
+      distributed: Math.max(0, input.fundDistributed - input.currentAmount),
+      employeeNet: input.employeeNet,
+      employeePaid: Math.max(0, input.employeePaid - input.currentAmount),
+      alreadyDistributedToLine: false,
+    },
+    amount,
+  );
+}
