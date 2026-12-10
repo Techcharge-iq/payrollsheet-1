@@ -155,6 +155,22 @@ describe("monthly matrix attendance imports", () => {
     expect(rows.find((r) => r.workDate === "2026-11-03")?.status).toBe("PRESENT");
   });
 
+  it("skips transfer markers so attendance can be recorded by the destination site's sheet", async () => {
+    const csv = matrixCsv(
+      [],
+      [{ name: "Sam Worker", trade: "Mason", cells: { 17: "T", 18: "8" } }],
+    );
+    const rows = await readAttendanceImport(
+      csvFile(csv),
+      employees,
+      "2026-11",
+      { site: "North", foreman: "Ali" },
+    );
+
+    expect(rows.map((row) => row.workDate)).toEqual(["2026-11-18"]);
+    expect(rows[0]).toMatchObject({ site: "North", status: "PRESENT" });
+  });
+
   it("does NOT create records for blank leading/trailing cells", async () => {
     // Blanks before day 5 and after day 7 must be skipped entirely
     const csv = matrixCsv(

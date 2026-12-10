@@ -9,6 +9,7 @@
  *   "L"       → LEAVE
  *   "PH"/"HOLIDAY" → HOLIDAY
  *   numeric   → PRESENT (worked hours), 0 → ABSENT
+ *   "T"       → transfer (no record; attendance is recorded at the destination site)
  *   blank     → no record generated (not-joined leading / left trailing / gap)
  */
 
@@ -239,7 +240,7 @@ export function recordsFromMatrix(
       let status: AttendanceImportStatus;
       let workedHours = 0;
 
-      if (upper === "-" || upper === "--" || upper === "—") continue;
+      if (upper === "T" || upper === "-" || upper === "--" || upper === "—") continue;
       if (upper === "A") {
         status = "ABSENT";
       } else if (["F", "FRI", "O", "OFF"].includes(upper)) {
@@ -254,7 +255,7 @@ export function recordsFromMatrix(
       } else {
         const numeric = Number(raw);
         if (!Number.isFinite(numeric) || numeric < 0 || numeric > 24) {
-          const message = `${lineLabel}, day ${day}: cell "${raw}" is not a recognised value (A, F/FRI, O/OFF, H, HD, L, PH, numeric hours 0-24, or blank).`;
+          const message = `${lineLabel}, day ${day}: cell "${raw}" is not a recognised value (T for transfer, A, F/FRI, O/OFF, H, HD, L, PH, numeric hours 0-24, or blank).`;
           if (!review) throw new Error(message);
           review.issues.push({ rowNumber, kind: "data", message, columnIndex: colIdx, value: raw });
           continue;
