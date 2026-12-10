@@ -3,13 +3,14 @@ import { useServerFn } from "@tanstack/react-start";
 import { CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { runDiagnostics } from "@/lib/diagnostics.functions";
 import { runMigrationStatus } from "@/lib/migration-status.functions";
+import { ForemanFundSetupPanel } from "./ForemanFundSetupPanel";
 
 const BADGE: Record<string, { text: string; cls: string }> = {
-  applied: { text: "Applied", cls: "bg-success/15 text-success" },
-  ok: { text: "OK", cls: "bg-success/15 text-success" },
+  applied: { text: "Applied", cls: "bg-money/15 text-money" },
+  ok: { text: "OK", cls: "bg-money/15 text-money" },
   missing: { text: "Not applied", cls: "bg-danger/15 text-danger" },
   issue: { text: "Issue", cls: "bg-danger/15 text-danger" },
-  manual: { text: "Check manually", cls: "bg-warning/15 text-warning" },
+  manual: { text: "Check manually", cls: "bg-warn/15 text-warn" },
 };
 
 function MigrationStatusPanel() {
@@ -60,6 +61,7 @@ export function DiagnosticsTab() {
   return (
     <div className="space-y-4">
       <MigrationStatusPanel />
+      <ForemanFundSetupPanel />
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
         <div>
           <h2 className="text-lg font-semibold">System Diagnostics</h2>
@@ -98,7 +100,7 @@ export function DiagnosticsTab() {
                 <td className="p-2 font-mono text-xs">{c.label}</td>
                 <td className="p-2">
                   {c.ok ? (
-                    <span className="inline-flex items-center gap-1 text-success">
+                    <span className="inline-flex items-center gap-1 text-money">
                       <CheckCircle2 className="h-4 w-4" /> OK
                     </span>
                   ) : (
